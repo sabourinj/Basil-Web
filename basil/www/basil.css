@@ -1392,6 +1392,137 @@ button.card:active {
 	margin: 10px 0 4px;
 }
 
+/* Tap to Scan: the camera's place on the Scan tab before it's on */
+.scan-hero.tap {
+	display: block;
+	width: 100%;
+	cursor: pointer;
+	transition: border-color .15s, background .15s;
+}
+
+.scan-hero.tap:hover,
+.scan-hero.tap:focus-visible {
+	border-color: var(--border-strong);
+	background: var(--surface);
+}
+
+.scan-note {
+	display: block;
+	margin-top: 12px;
+	font-size: 13px;
+	color: var(--text-3);
+}
+
+.scan-note.err {
+	color: var(--danger);
+}
+
+/* ---------- Camera ---------- */
+
+.cam {
+	position: relative;
+	aspect-ratio: 1.55;
+	max-height: 62vh;
+	width: 100%;
+	border-radius: 28px;
+	overflow: hidden;
+	background: #1b0f17;
+	margin-bottom: 14px;
+}
+
+.sheet .cam {
+	border-radius: 18px;
+	margin: 6px 0 0;
+}
+
+.cam video {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+	opacity: 0;
+	transition: opacity .3s;
+}
+
+.cam.live video {
+	opacity: 1;
+}
+
+/* Corner brackets, as on the Android app's viewfinder; green on a read */
+.cam-frame {
+	--c: rgba(255, 255, 255, .75);
+	--l: 30px;
+	--w: 4px;
+	position: absolute;
+	inset: 14px;
+	pointer-events: none;
+	transition: transform .2s var(--ease);
+	background:
+		linear-gradient(var(--c), var(--c)) top left / var(--l) var(--w),
+		linear-gradient(var(--c), var(--c)) top left / var(--w) var(--l),
+		linear-gradient(var(--c), var(--c)) top right / var(--l) var(--w),
+		linear-gradient(var(--c), var(--c)) top right / var(--w) var(--l),
+		linear-gradient(var(--c), var(--c)) bottom left / var(--l) var(--w),
+		linear-gradient(var(--c), var(--c)) bottom left / var(--w) var(--l),
+		linear-gradient(var(--c), var(--c)) bottom right / var(--l) var(--w),
+		linear-gradient(var(--c), var(--c)) bottom right / var(--w) var(--l);
+	background-repeat: no-repeat;
+}
+
+.cam.hit .cam-frame {
+	--c: var(--accent);
+	transform: scale(.97);
+}
+
+.cam-btn {
+	position: absolute;
+	top: 10px;
+	width: 44px;
+	height: 44px;
+	border-radius: 50%;
+	background: rgba(0, 0, 0, .45);
+	color: #fff;
+	display: grid;
+	place-items: center;
+	z-index: 1;
+}
+
+.cam-btn svg {
+	width: 22px;
+	height: 22px;
+}
+
+/* The close button has the top left: the light has the top right, as in every viewfinder */
+.cam-close {
+	left: 10px;
+}
+
+.cam-torch {
+	right: 10px;
+}
+
+.cam-torch.on {
+	background: var(--accent);
+	color: var(--accent-ink);
+}
+
+.cam-msg {
+	position: absolute;
+	inset: 0;
+	display: grid;
+	place-items: center;
+	padding: 24px 60px;
+	text-align: center;
+	color: #fbf6f9;
+	background: #1b0f17;
+}
+
+.cam-btn[hidden],
+.cam-msg[hidden] {
+	display: none;
+}
+
 .result {
 	display: flex;
 	gap: 16px;
@@ -1501,13 +1632,35 @@ button.card:active {
 
 /* ---------- More ---------- */
 
+.more-note {
+	display: flex;
+	gap: 14px;
+	align-items: flex-start;
+	font-weight: 600;
+	line-height: 1.45;
+}
+
+.more-note svg {
+	flex: none;
+	color: var(--accent);
+	margin-top: 2px;
+}
+
+.more-note small {
+	display: block;
+	margin-top: 6px;
+	color: var(--text-2);
+	font-weight: 500;
+}
+
 .more-grid {
 	display: grid;
 	gap: 10px;
 	grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
 }
 
-.more-grid a {
+.more-grid a,
+.more-grid .more-user {
 	display: flex;
 	align-items: center;
 	gap: 14px;
@@ -1515,7 +1668,8 @@ button.card:active {
 	font-weight: 600;
 }
 
-.more-grid a .ico {
+.more-grid a .ico,
+.more-grid .more-user .ico {
 	width: 42px;
 	height: 42px;
 	border-radius: 12px;
@@ -1525,7 +1679,8 @@ button.card:active {
 	place-items: center;
 }
 
-.more-grid a small {
+.more-grid a small,
+.more-grid .more-user small {
 	display: block;
 	color: var(--text-2);
 	font-weight: 500;

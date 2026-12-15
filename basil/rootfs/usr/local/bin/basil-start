@@ -43,6 +43,12 @@ if [ -n "$GROCY_URL" ] && ! valid_url "$GROCY_URL"; then
 	log "Grocy URL '$GROCY_URL' isn't a plain http(s)://host[:port] address; not passing /api to Grocy."
 	GROCY_URL=
 fi
+# Links to Grocy's pages need its full address: Home Assistant has no address for a page
+# inside another add-on's panel
+case "$GROCY_LINK" in
+	http://* | https://*) ;;
+	*) GROCY_LINK= ;;
+esac
 if [ -n "$API_KEY" ] && ! valid_key "$API_KEY"; then
 	log "The Grocy API key has characters an API key can't have; ignoring it."
 	API_KEY=
@@ -52,7 +58,7 @@ fi
 if [ "$MODE" = addon ]; then
 	[ -n "$GROCY_URL" ] || log "Set 'Grocy URL' in the add-on's Configuration tab."
 	[ -n "$API_KEY" ] || log "Set 'Grocy API key' in the add-on's Configuration tab."
-	CONFIG=$(jq -nc --arg link "$GROCY_LINK" '{proxied: true, grocyUrl: $link, grocyUrlIsPanel: true}')
+	CONFIG=$(jq -nc --arg link "$GROCY_LINK" '{proxied: true, grocyUrl: $link}')
 elif [ -n "$GROCY_URL" ]; then
 	CONFIG=$(jq -nc --arg link "$GROCY_LINK" '{standalone: true, apiBase: "api", grocyUrl: $link}')
 else

@@ -11,5 +11,7 @@ configuration:
       An API key from Grocy (wrench menu › Manage API keys). Basil acts as the Grocy user
       who created it.
   grocy_link:
-    name: Grocy link
-    description: Where Basil's "Open Grocy" links go. Defaults to the Grocy add-on's panel.
+    name: Link to Grocy
+    description: >-
+      Optional. Grocy's own address, such as http://homeassistant.local:9192, to show links to
+      Grocy's pages (they open in a new tab). Leave it empty for no links.

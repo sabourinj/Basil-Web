@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.0
+
+- Camera scanning: tap the box on the Scan tab to read barcodes with the camera, one after another,
+  as the Android app does. The stock search has a camera button that opens the product scanned.
+  Needs Home Assistant opened over https and a browser that can read barcodes (Chrome on Android).
+- Links to Grocy's pages are gone by default: Home Assistant has no address for a page inside
+  another add-on's panel, so they opened the dashboard. Set the new optional **Link to Grocy** to
+  Grocy's own address (such as `http://homeassistant.local:9192`) to have them, in a new tab.
+
 ## 0.1.2
 
 - Sidebar icon is now a sprout, a little closer to Basil's sprig than a single leaf.

@@ -12,8 +12,9 @@ unmodified Grocy server, and installs as a Home Assistant add-on next to the Gro
 
 ## ✨ What's in it
 
-* **Scan:** purchase, consume or open by barcode or Grocycode, with Undo. USB and Bluetooth scanners in keyboard
-  mode work with no setup.
+* **Scan:** purchase, consume or open by barcode or Grocycode, with Undo. Read codes with the camera (in browsers that
+  can, such as Chrome on Android, over https), or with a USB or Bluetooth scanner in keyboard mode, with no setup.
+  The stock search can scan too, to open a product.
 * **Stock:** search, location tiles, filters (in stock / all, due soon, low stock, product group), and cards with
   *Opened*, *Low stock* and *Overdue* / *Expired* tags plus a due-date bar. Tap a product for its quick sheet:
   **Open**, **Shop**, **Code**, **Spoiled**, − / + and **Edit product**.
@@ -108,7 +109,7 @@ for Android scans, instead of typing the URL and key.
 |---|:---:|:---:|
 | Purchase / consume / open by barcode, with undo | ✅ | ✅ |
 | USB and Bluetooth scanners (keyboard mode) | ✅ | ✅ |
-| Camera scanning | ✅ | ❌ |
+| Camera scanning | ✅ | ✅ Chrome on Android, over https |
 | PDA scanners (OS broadcast), volume-key trigger | ✅ | ❌ (Android only) |
 | Due-date prompt when a product needs one | ✅ | ❌ uses the product's default |
 | Result card actions: Quantity, Print, Link multipack | ✅ | ❌ |

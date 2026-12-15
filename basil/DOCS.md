@@ -45,13 +45,31 @@ In **Settings › Add-ons › Basil › Configuration**:
 |---|---|
 | Grocy URL | `http://a0d7b954-grocy` (`https://a0d7b954-grocy:80` if Grocy's `ssl` is on) |
 | Grocy API key | The key from step 3 |
-| Grocy link | Leave as it is |
+| Link to Grocy | Optional, under *Show unused optional configuration options*: see below |
 
 Save, start the add-on, and turn on **Show in sidebar**. Open **Basil** from the sidebar.
 
 `a0d7b954-grocy` is the Grocy community add-on's name on Home Assistant's internal network. If
 you installed Grocy from a different repository, its name is shown on the add-on's page as
 *Hostname*.
+
+### Links to Grocy (optional)
+
+Home Assistant has no address for a page inside another add-on's panel, so by default Basil
+shows no links to Grocy's own pages (recipes, chores, master data and so on): open those from
+Grocy in the sidebar. To have the links anyway, set **Link to Grocy** to Grocy's own address,
+for example `http://homeassistant.local:9192` (the port from step 1). They open in a new tab,
+where Grocy asks you to sign in, and only work where that address does, usually at home.
+
+## Camera scanning
+
+The Scan tab and the stock search can read barcodes with the camera. That needs:
+
+- Home Assistant opened over **https** (for example through Home Assistant Cloud or your own
+  certificate). Browsers only allow the camera on secure pages, so over plain
+  `http://homeassistant.local:8123` the camera option doesn't appear.
+- A browser that can read barcodes: Chrome on Android can; Safari and Firefox can't yet. A USB or
+  Bluetooth scanner, or typing the code, works everywhere.
 
 ## Troubleshooting
 

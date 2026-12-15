@@ -47,7 +47,8 @@
 		if (PROXIED || (STANDALONE && C.apiBase))
 		{
 			API = trim(new URL(C.apiBase || 'api', location.href).href);
-			BASE = trim(C.grocyUrl);
+			// Only a full address can be linked to: in Home Assistant, Grocy's panel can't be
+			BASE = /^https?:\/\//i.test(C.grocyUrl || '') ? trim(C.grocyUrl) : '';
 		}
 		else if (STANDALONE)
 		{
@@ -61,8 +62,10 @@
 		}
 	}
 	setServer();
-	// In Home Assistant, Grocy is another panel: its pages can't be linked one by one
-	const U = (path) => (C.grocyUrlIsPanel ? BASE || '#' : BASE + path);
+	const U = (path) => BASE + path;
+	// Whether Basil can link to Grocy's own pages. Behind Home Assistant ingress it can only
+	// when the add-on was given Grocy's direct address; those links open in a new tab.
+	const LINKS = PROXIED || (STANDALONE && C.apiBase) ? !!BASE : true;
 	const flag = (name) => C.featureFlags['GROCY_FEATURE_FLAG_' + name] !== false;
 	let DUE_SOON_DAYS = parseInt(C.userSettings.stock_due_soon_days || 5, 10);
 	const NEVER = '2999-12-31';
@@ -149,7 +152,9 @@
 		db: '<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/>',
 		user: '<circle cx="12" cy="8" r="5"/><path d="M20 21a8 8 0 0 0-16 0"/>',
 		logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/>',
-		undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>'
+		undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
+		camera: '<path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3z"/><circle cx="12" cy="13" r="3"/>',
+		zap: '<path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/>'
 	};
 	const icon = (name, cls) => `<svg class="i ${cls || ''}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ''}</svg>`;
 
@@ -513,10 +518,10 @@
 		side.innerHTML = `
 			<a class="brand" href="#/stock" aria-label="Basil">${brandMark()}</a>
 			${NAV.map((n) => `<a class="nav-item ${S.route === n.id ? 'active' : ''}" href="#/${n.id}">${icon(n.icon)}<span>${n.label}</span>${n.id === 'shop' && badge ? `<span class="count">${badge}</span>` : ''}</a>`).join('')}
-			<div class="nav-label">In Grocy</div>
+			${LINKS ? `<div class="nav-label">In Grocy</div>
 			${CLASSIC.slice(0, -1).map((n) => `<a class="nav-item" href="${U(n.href)}">${icon(n.icon)}<span>${n.label}</span></a>`).join('')}
 			<div class="spacer"></div>
-			<a class="nav-item" href="${U(CLASSIC[CLASSIC.length - 1].href)}">${icon('external')}<span>Open Grocy</span></a>`;
+			<a class="nav-item" href="${U(CLASSIC[CLASSIC.length - 1].href)}">${icon('external')}<span>Open Grocy</span></a>` : ''}`;
 		bar.style.gridTemplateColumns = `repeat(${NAV.length}, 1fr)`;
 		bar.innerHTML = NAV.map((n) => `
 			<a class="tab ${S.route === n.id ? 'active' : ''}" href="#/${n.id}">
@@ -563,7 +568,9 @@
 				<label class="search">
 					${icon('search')}
 					<input id="stock-q" type="search" placeholder="Search products or scan a barcode" autocomplete="off" value="${esc(S.ui.q)}">
-					${S.ui.q ? `<button class="icon-btn" data-act="clear-q" title="Clear">${icon('x')}</button>` : `<span class="hint">${icon('qr')}</span>`}
+					${S.ui.q ? `<button class="icon-btn" data-act="clear-q" title="Clear">${icon('x')}</button>`
+						: cameraUnavailable() ? `<span class="hint">${icon('qr')}</span>`
+						: `<button class="icon-btn hint" data-act="cam-search" title="Scan a barcode with the camera">${icon('camera')}</button>`}
 				</label>
 				<div id="stock-dyn"></div>
 			</div>
@@ -693,7 +700,7 @@
 				<div class="action-grid">
 					<button class="btn" data-act="p-open" data-id="${p.id}" ${amount - opened > 0 ? '' : 'disabled'}>${icon('open')}Open</button>
 					<button class="btn ${inList ? 'primary' : ''}" data-act="p-shop" data-id="${p.id}">${icon(inList ? 'check' : 'cart')}${inList ? 'On list' : 'Shop'}</button>
-					<button class="btn" data-act="p-code" data-id="${p.id}">${icon('qr')}Code</button>
+					${LINKS || window.BasilMockApi ? `<button class="btn" data-act="p-code" data-id="${p.id}">${icon('qr')}Code</button>` : ''}
 					<button class="btn" data-act="p-spoil" data-id="${p.id}" ${amount > 0 ? '' : 'disabled'}>${icon('trash')}Spoiled</button>
 				</div>
 			</div>
@@ -707,10 +714,10 @@
 				<button class="round" data-act="p-consume" data-id="${p.id}" title="Consume 1" ${amount > 0 ? '' : 'disabled'}>${icon('minus')}</button>
 				<button class="round" data-act="p-add" data-id="${p.id}" title="Add 1">${icon('plus')}</button>
 			</div>
-			<div class="action-grid" style="margin-top:14px">
-				<a class="btn" href="${U('/product/' + p.id + (STANDALONE ? '' : '?returnto=' + encodeURIComponent('/basil')))}">${icon('pencil')}Edit product</a>
+			${LINKS ? `<div class="action-grid" style="margin-top:14px">
+				<a class="btn" href="${U('/product/' + p.id + (STANDALONE || PROXIED ? '' : '?returnto=' + encodeURIComponent('/basil')))}">${icon('pencil')}Edit product</a>
 				<a class="btn" href="${U('/stockentries?product=' + p.id)}">${icon('journal')}Stock entries</a>
-			</div>`;
+			</div>` : ''}`;
 	}
 
 	async function stockAction(kind, id)
@@ -821,7 +828,7 @@
 				<button class="chip" data-act="shop-add">${icon('plus')}Add item</button>
 				<button class="chip" data-act="shop-low" ${lowRows.length ? '' : 'disabled'}>${icon('listPlus')}Add low stock</button>
 				<button class="chip" data-act="shop-clear" ${done.length ? '' : 'disabled'}>${icon('checks')}Clear done</button>
-				<a class="chip" href="${U('/shoppinglist?list=' + S.ui.listId)}">${icon('external')}Open in Grocy</a>
+				${LINKS ? `<a class="chip" href="${U('/shoppinglist?list=' + S.ui.listId)}">${icon('external')}Open in Grocy</a>` : ''}
 			</div>
 			${items.length ? sortedGroups.map(([name, its]) => `
 				<div class="section-label">${esc(name)}</div>
@@ -1024,7 +1031,7 @@
 		}).join('');
 
 		v.innerHTML = `
-			${topbar('Plan', `<a class="icon-btn" href="${U('/mealplan')}" title="Edit the meal plan in Grocy">${icon('pencil')}</a>`)}
+			${topbar('Plan', LINKS ? `<a class="icon-btn" href="${U('/mealplan')}" title="Edit the meal plan in Grocy">${icon('pencil')}</a>` : '')}
 			<div class="week-nav">
 				<button class="icon-btn" data-act="week" data-id="-1" title="Previous week">${icon('chevL')}</button>
 				<div class="label"><b>${esc(label)}</b><span>${esc(fmtDay(start))} – ${esc(fmtDay(end))}</span></div>
@@ -1038,7 +1045,10 @@
 			${S.ui.makeOpen ? `<div class="grid" style="margin:10px 0">${cookable.map((f) =>
 			{
 				const r = recipe(f.recipe_id);
-				return `<a class="card meal clickable" style="text-decoration:none" href="${U('/recipes?recipe=' + r.id)}">${recipeThumb(r, 'sm')}<div><div class="title">${esc(r.name)}</div><div class="muted">${f.due_score > 0 ? 'Uses things due soon' : 'All ingredients in stock'}</div></div></a>`;
+				const inner = `${recipeThumb(r, 'sm')}<div><div class="title">${esc(r.name)}</div><div class="muted">${f.due_score > 0 ? 'Uses things due soon' : 'All ingredients in stock'}</div></div>`;
+				return LINKS
+					? `<a class="card meal clickable" style="text-decoration:none" href="${U('/recipes?recipe=' + r.id)}">${inner}</a>`
+					: `<div class="card meal">${inner}</div>`;
 			}).join('')}</div>` : ''}
 			<div class="week-grid">${dayHtml}</div>`;
 	}
@@ -1093,6 +1103,287 @@
 		}
 	}
 
+	// ---------------------------------------------------------------- camera scanning
+	// Reads barcodes from the camera with the browser's BarcodeDetector, the way the Android
+	// app's camera does: 2-D codes count at once, 1-D codes once two frames in a row agree
+	// (to rule out a misread), and the same code counts again only after a short wait.
+
+	const CAM_FORMATS = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'code_93', 'itf', 'qr_code', 'data_matrix'];
+	const CAM_2D = ['qr_code', 'data_matrix'];
+	// From when the last scan finished: several of one product can be scanned in a row
+	const SAME_CODE_REPEAT_MS = 2000;
+	const POPUP_TIMEOUT_MS = 30000;
+	// Set while the Scan tab's camera is on, so it comes back on with the tab
+	const CAM_PREF = 'basil.camera';
+	let liveCam = null;
+	let popupCam = null;
+	let detectorPromise = null;
+
+	// Why the camera can't scan in this browser at all, or '' if it can
+	function cameraUnavailable()
+	{
+		if (!window.isSecureContext) return 'Scanning with the camera needs Basil opened over https.';
+		if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return 'This browser can’t use a camera.';
+		if (!('BarcodeDetector' in window)) return 'This browser can’t read barcodes from a camera. Chrome on Android can.';
+		return '';
+	}
+
+	function getDetector()
+	{
+		if (!detectorPromise)
+		{
+			detectorPromise = (async () =>
+			{
+				const supported = await window.BarcodeDetector.getSupportedFormats();
+				const formats = CAM_FORMATS.filter((f) => supported.includes(f));
+				if (!formats.length) throw new Error('This browser can’t read barcodes from a camera.');
+				return new window.BarcodeDetector({ formats });
+			})();
+			detectorPromise.catch(() => { detectorPromise = null; });
+		}
+		return detectorPromise;
+	}
+
+	function cameraErrorText(e)
+	{
+		const name = e && e.name;
+		if (name === 'NotAllowedError' || name === 'SecurityError') return 'Camera access is blocked. Allow the camera for this site in the browser’s settings, then try again.';
+		if (name === 'NotFoundError' || name === 'OverconstrainedError') return 'No camera was found.';
+		if (name === 'NotReadableError' || name === 'AbortError') return 'The camera is busy in another app.';
+		return (e && e.message) || 'The camera couldn’t start.';
+	}
+
+	// The code nearest the middle of the picture, when there are several
+	function middleCode(codes, video)
+	{
+		const cx = video.videoWidth / 2, cy = video.videoHeight / 2;
+		const dist = (c) => (c.boundingBox ? Math.hypot(c.boundingBox.x + c.boundingBox.width / 2 - cx, c.boundingBox.y + c.boundingBox.height / 2 - cy) : 0);
+		return codes.reduce((a, b) => (dist(b) < dist(a) ? b : a));
+	}
+
+	// Starts a camera in a new element (cam.el). onCode gets each code read; while the
+	// promise it returns is pending, nothing more is delivered. opts.onStop(why) runs once
+	// when it stops: 'user' (its X), 'timeout', { error }, or the reason given to cam.stop().
+	function startCamera(onCode, opts)
+	{
+		opts = opts || {};
+		const el = document.createElement('div');
+		el.className = 'cam';
+		el.innerHTML = `
+			<video playsinline muted autoplay></video>
+			<div class="cam-frame"></div>
+			<button class="cam-btn cam-close" type="button" title="Stop camera" aria-label="Stop camera">${icon('x')}</button>
+			<button class="cam-btn cam-torch" type="button" title="Light" aria-label="Light" hidden>${icon('zap')}</button>
+			<div class="cam-msg" hidden></div>`;
+		const video = el.querySelector('video');
+		const cam = { el, video, stream: null, stopped: false, busy: false };
+		let detector = null, track = null, torch = false, timer = 0, timeout = 0;
+		let lastCandidate = null, lastDelivered = null, lastAt = 0;
+
+		const release = () =>
+		{
+			clearTimeout(timer);
+			clearTimeout(timeout);
+			if (cam.stream) cam.stream.getTracks().forEach((t) => t.stop());
+			video.srcObject = null;
+		};
+		cam.stop = (why) =>
+		{
+			if (cam.stopped) return;
+			cam.stopped = true;
+			release();
+			if (opts.onStop) opts.onStop(why);
+		};
+		const fail = (e) =>
+		{
+			if (cam.stopped) return;
+			const error = cameraErrorText(e);
+			const msg = el.querySelector('.cam-msg');
+			msg.textContent = error;
+			msg.hidden = false;
+			cam.stop({ error });
+		};
+
+		const deliver = (value) =>
+		{
+			cam.busy = true;
+			el.classList.add('hit');
+			setTimeout(() => el.classList.remove('hit'), 400);
+			Promise.resolve()
+				.then(() => onCode(value))
+				.catch(() => {})
+				.finally(() => { cam.busy = false; lastAt = Date.now(); });
+		};
+
+		const tick = async () =>
+		{
+			if (cam.stopped) return;
+			try
+			{
+				if (video.readyState >= 2 && video.videoWidth)
+				{
+					const codes = (await detector.detect(video)).filter((c) => c.rawValue);
+					const now = Date.now();
+					if (cam.stopped) return;
+					if (cam.busy)
+					{
+						// The repeat wait starts once the last scan is done
+						if (lastDelivered) lastAt = now;
+					}
+					else if (!codes.length) lastCandidate = null;
+					else
+					{
+						const best = middleCode(codes, video);
+						const value = best.rawValue;
+						const confirmed = CAM_2D.includes(best.format) || value === lastCandidate;
+						lastCandidate = value;
+						const tooSoon = value === lastDelivered && now - lastAt < SAME_CODE_REPEAT_MS;
+						if (confirmed && !tooSoon)
+						{
+							lastDelivered = value;
+							lastAt = now;
+							deliver(value);
+						}
+					}
+				}
+			}
+			catch (e)
+			{
+				// A frame that couldn't be read; the next one may be fine
+			}
+			if (!cam.stopped) timer = setTimeout(tick, 80);
+		};
+
+		el.querySelector('.cam-close').addEventListener('click', () => cam.stop('user'));
+		el.querySelector('.cam-torch').addEventListener('click', (e) =>
+		{
+			torch = !torch;
+			e.currentTarget.classList.toggle('on', torch);
+			track.applyConstraints({ advanced: [{ torch }] }).catch(() => {});
+		});
+		video.addEventListener('playing', () => el.classList.add('live'));
+		if (opts.timeout) timeout = setTimeout(() => cam.stop('timeout'), opts.timeout);
+
+		(async () =>
+		{
+			try
+			{
+				detector = await getDetector();
+				const stream = await navigator.mediaDevices.getUserMedia({
+					audio: false,
+					// 1-D barcodes need more pixels than a camera's smallest size
+					video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }
+				});
+				if (cam.stopped)
+				{
+					stream.getTracks().forEach((t) => t.stop());
+					return;
+				}
+				cam.stream = stream;
+				track = stream.getVideoTracks()[0];
+				const caps = track.getCapabilities ? track.getCapabilities() : {};
+				if (caps.focusMode && caps.focusMode.includes('continuous'))
+				{
+					track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
+				}
+				if (caps.torch) el.querySelector('.cam-torch').hidden = false;
+				track.addEventListener('ended', () => fail(new Error('The camera stopped.')));
+				video.srcObject = stream;
+				video.play().catch(() => {});
+				tick();
+			}
+			catch (e)
+			{
+				fail(e);
+			}
+		})();
+		return cam;
+	}
+
+	// The Scan tab's camera: reads continuously, each code booked like a typed one
+	function startLiveCam()
+	{
+		if (liveCam || cameraUnavailable()) return;
+		S.ui.camError = '';
+		localStorage.setItem(CAM_PREF, '1');
+		const cam = startCamera((code) => doScan(code), {
+			onStop: (why) =>
+			{
+				if (liveCam === cam) liveCam = null;
+				if (why === 'user') localStorage.removeItem(CAM_PREF);
+				if (why && why.error)
+				{
+					localStorage.removeItem(CAM_PREF);
+					S.ui.camError = why.error;
+				}
+				cam.el.remove();
+				updateScanHero();
+			}
+		});
+		liveCam = cam;
+		updateScanHero();
+	}
+
+	function placeLiveCam()
+	{
+		const slot = $('#cam-slot');
+		if (!liveCam || !slot) return;
+		slot.replaceWith(liveCam.el);
+		// Taking the video out of the page paused it
+		liveCam.video.play().catch(() => {});
+	}
+
+	// Turns the Scan tab's camera back on if it was on when the tab was left
+	function resumeLiveCam()
+	{
+		if (S.route === 'scan' && !liveCam && document.visibilityState === 'visible' && localStorage.getItem(CAM_PREF) && !cameraUnavailable())
+		{
+			startLiveCam();
+		}
+	}
+
+	// A pop-up camera that reads one code, for the stock search
+	function openCameraSheet(onCode)
+	{
+		const sheet = openSheet(`
+			<div class="grab"></div>
+			<h2>Scan a barcode</h2>
+			<div id="cam-slot"></div>
+			<p class="muted" style="text-align:center;margin:12px 0 4px">Point the camera at a product’s barcode or Grocycode</p>`);
+		const cam = startCamera((code) =>
+		{
+			if (navigator.vibrate) navigator.vibrate(30);
+			closeSheet();
+			return onCode(code);
+		}, {
+			timeout: POPUP_TIMEOUT_MS,
+			onStop: (why) =>
+			{
+				if (popupCam === cam) popupCam = null;
+				if (why === 'user' || why === 'timeout') closeSheet();
+			}
+		});
+		popupCam = cam;
+		const slot = sheet.querySelector('#cam-slot');
+		if (slot) slot.replaceWith(cam.el);
+	}
+
+	// Opens the product with this barcode or Grocycode
+	async function findByBarcode(code)
+	{
+		code = code.trim();
+		if (!code) return;
+		try
+		{
+			const r = await get(`/stock/products/by-barcode/${encodeURIComponent(code)}`);
+			openProduct(r.product.id);
+		}
+		catch (e)
+		{
+			toast(/not.*found|no product/i.test(e.message) ? `No product has the barcode ${code}` : e.message, { error: true });
+		}
+	}
+
 	// ---------------------------------------------------------------- Scan view
 
 	const SCAN_MODES = [
@@ -1109,17 +1400,47 @@
 			<div class="mode-switch" role="tablist">
 				${SCAN_MODES.map((m) => `<button class="${m.id === S.ui.scanMode ? 'on' : ''}" data-act="scan-mode" data-id="${m.id}" role="tab">${icon(m.icon)}${m.label}</button>`).join('')}
 			</div>
-			<div class="scan-hero">
-				${icon('scan')}
-				<b>Ready to ${mode.label.toLowerCase()}</b>
-				Scan with a USB or Bluetooth scanner, or type a barcode or Grocycode and press Enter.
-			</div>
+			<div id="scan-hero">${scanHeroHtml(mode)}</div>
 			<label class="search" style="margin-bottom:18px">
 				${icon('qr')}
 				<input id="scan-input" placeholder="Barcode…" autocomplete="off" inputmode="numeric">
 			</label>
 			<div class="stack" id="scan-log">${S.ui.scans.map(scanResult).join('')}</div>`;
-		setTimeout(() => { const i = $('#scan-input'); if (i) i.focus(); }, 30);
+		placeLiveCam();
+		// On a phone, focusing the field would pop the keyboard up over the camera
+		if (matchMedia('(pointer: fine)').matches) setTimeout(() => { const i = $('#scan-input'); if (i) i.focus(); }, 30);
+	}
+
+	function scanHeroHtml(mode)
+	{
+		if (liveCam) return '<div id="cam-slot"></div>';
+		const why = cameraUnavailable();
+		const verb = mode.label.toLowerCase();
+		if (why)
+		{
+			return `
+				<div class="scan-hero">
+					${icon('scan')}
+					<b>Ready to ${verb}</b>
+					Scan with a USB or Bluetooth scanner, or type a barcode or Grocycode and press Enter.
+					<small class="scan-note">${esc(why)}</small>
+				</div>`;
+		}
+		return `
+			<button class="scan-hero tap" type="button" data-act="cam-start">
+				${icon('camera')}
+				<b>Tap to scan</b>
+				Point the camera at barcodes to ${verb} them. A USB or Bluetooth scanner works too, or type a code below.
+				${S.ui.camError ? `<small class="scan-note err">${esc(S.ui.camError)}</small>` : ''}
+			</button>`;
+	}
+
+	function updateScanHero()
+	{
+		const host = $('#scan-hero');
+		if (!host) return;
+		host.innerHTML = scanHeroHtml(SCAN_MODES.find((m) => m.id === S.ui.scanMode));
+		placeLiveCam();
 	}
 
 	function scanResult(r)
@@ -1132,7 +1453,7 @@
 					<div class="body">
 						<div class="kicker">${esc(r.code)}</div>
 						<div class="title">${esc(r.error)}</div>
-						${r.unknown ? `<a class="muted" href="${U('/purchase?barcode=' + encodeURIComponent(r.code))}">Create it in Grocy →</a>` : ''}
+						${r.unknown && LINKS ? `<a class="muted" href="${U('/purchase?barcode=' + encodeURIComponent(r.code))}">Create it in Grocy →</a>` : r.unknown ? '<span class="muted">Add this barcode to a product in Grocy</span>' : ''}
 					</div>
 				</div>`;
 		}
@@ -1191,17 +1512,19 @@
 	{
 		v.innerHTML = `
 			${topbar('More')}
-			<div class="more-grid">
+			${LINKS ? `<div class="more-grid">
 				${CLASSIC.map((n) => `<a class="card clickable" href="${U(n.href)}"><span class="ico">${icon(n.icon)}</span><span>${esc(n.label)}<small>${esc(n.sub)}</small></span></a>`).join('')}
-			</div>
+			</div>` : `<div class="card more-note">${icon('external')}<span>Recipes, chores, master data and Grocy's settings are in Grocy itself: open it from Home Assistant's sidebar.<small>To link to Grocy from here, give the Basil add-on Grocy's direct address (its "Link to Grocy" option).</small></span></div>`}
 			<div class="section-label" style="margin-top:28px">Account</div>
 			<div class="more-grid">
-				<a class="card clickable" href="${U('/usersettings')}"><span class="ico">${icon('user')}</span><span>${esc(C.userName || 'User')}<small>User settings</small></span></a>
+				${LINKS
+					? `<a class="card clickable" href="${U('/usersettings')}"><span class="ico">${icon('user')}</span><span>${esc(C.userName || 'User')}<small>User settings</small></span></a>`
+					: `<div class="card more-user"><span class="ico">${icon('user')}</span><span>${esc(C.userName || 'User')}<small>Signed in to Grocy</small></span></div>`}
 				${STANDALONE
 					? `<button class="card clickable" data-act="disconnect" style="display:flex;align-items:center;gap:14px;font-weight:600"><span class="ico">${icon('logout')}</span><span>Disconnect<small>${esc(C.serverUrl || 'Forget the API key')}</small></span></button>`
 					: PROXIED ? '' : `<a class="card clickable" href="${U('/logout')}"><span class="ico">${icon('logout')}</span><span>Log out<small>End this session</small></span></a>`}
 			</div>
-			<p class="faint" style="margin:28px 6px">Basil Web is a prototype. Anything not here yet opens in Grocy.</p>`;
+			<p class="faint" style="margin:28px 6px">Basil Web is a prototype.${LINKS ? ' Anything not here yet opens in Grocy.' : ''}</p>`;
 	}
 
 	// ---------------------------------------------------------------- sheet & toast
@@ -1224,6 +1547,7 @@
 
 	function closeSheet(instant)
 	{
+		if (popupCam) popupCam.stop('closed');
 		document.querySelectorAll('.scrim, .sheet').forEach((el) =>
 		{
 			if (instant) return el.remove();
@@ -1313,6 +1637,8 @@
 		},
 		connect: () => connect(),
 		'scan-mode': (el) => { S.ui.scanMode = el.dataset.id; renderView(); },
+		'cam-start': () => startLiveCam(),
+		'cam-search': () => openCameraSheet(findByBarcode),
 		'scan-undo': async (el) =>
 		{
 			const r = S.ui.scans.find((x) => String(x.tid) === el.dataset.id);
@@ -1374,6 +1700,11 @@
 			e.target.value = '';
 			doScan(code);
 		}
+		// A barcode or Grocycode in the stock search opens that product
+		if (e.target.id === 'stock-q' && e.key === 'Enter' && /^(\d{6,}|grcy:\S+)$/i.test(e.target.value.trim()))
+		{
+			findByBarcode(e.target.value);
+		}
 		// "/" jumps to search, like most modern web apps
 		if (e.key === '/' && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) && S.route === 'stock')
 		{
@@ -1398,9 +1729,11 @@
 		const r = (location.hash.replace(/^#\/?/, '') || 'stock').split('?')[0];
 		const prev = S.route;
 		S.route = NAV.some((n) => n.id === r) ? r : 'stock';
+		if (S.route !== 'scan' && liveCam) liveCam.stop('left');
 		closeSheet(true);
 		renderNav();
 		renderView();
+		resumeLiveCam();
 		if (S.route === 'plan' && S.loaded && prev !== 'plan')
 		{
 			loadPlan().then(renderView).catch((e) => toast(e.message, { error: true }));
@@ -1413,6 +1746,13 @@
 	// Refresh quietly when the tab comes back into view
 	document.addEventListener('visibilitychange', () =>
 	{
+		// Let the camera go while Basil is out of sight, and take it back after
+		if (document.visibilityState === 'hidden')
+		{
+			if (liveCam) liveCam.stop('hidden');
+			if (popupCam) closeSheet(true);
+		}
+		else resumeLiveCam();
 		if (document.visibilityState === 'visible' && S.loaded) refresh(true);
 	});
 
@@ -1515,11 +1855,15 @@
 
 	new MutationObserver(() => hydrateImages()).observe(document.getElementById('app').parentNode, { childList: true, subtree: true });
 
-	// Links to Grocy leave Home Assistant's panel frame instead of opening inside it
+	// Inside Home Assistant's panel frame, links to Grocy open in a new tab
 	document.addEventListener('click', (e) =>
 	{
 		const a = e.target.closest('a[href]');
-		if (a && window.top !== window && !a.getAttribute('href').startsWith('#')) a.target = '_top';
+		if (a && window.top !== window && !a.getAttribute('href').startsWith('#'))
+		{
+			a.target = '_blank';
+			a.rel = 'noopener';
+		}
 	}, true);
 
 	if (PROXIED)
