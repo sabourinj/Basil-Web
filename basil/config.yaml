@@ -1,5 +1,5 @@
 name: Basil
-version: "0.3.0"
+version: "0.4.0"
 slug: basil
 description: A friendlier front end for Grocy - scan, check stock, plan meals and shop
 url: https://github.com/sabourinj/basil-web
@@ -17,3 +17,4 @@ schema:
   grocy_url: url
   grocy_api_key: password
   grocy_link: str?
+  gemini_api_key: password?

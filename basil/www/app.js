@@ -16,6 +16,11 @@
 {
 	'use strict';
 
+	// Shared by the area files (stock.js, shop.js, ...), which load after this one
+	const B = window.Basil = { views: {}, loaders: [], hooks: {} };
+	const on = (evt, fn) => (B.hooks[evt] = B.hooks[evt] || []).push(fn);
+	const emit = (evt, ...a) => (B.hooks[evt] || []).forEach((fn) => { try { fn(...a); } catch (e) { console.error(e); } });
+
 	const C = Object.assign({
 		baseUrl: '/',
 		classicUrl: '/stockoverview',
@@ -67,8 +72,27 @@
 	// when the add-on was given Grocy's direct address; those links open in a new tab.
 	const LINKS = PROXIED || (STANDALONE && C.apiBase) ? !!BASE : true;
 	const flag = (name) => C.featureFlags['GROCY_FEATURE_FLAG_' + name] !== false;
-	let DUE_SOON_DAYS = parseInt(C.userSettings.stock_due_soon_days || 5, 10);
+	C.dueSoonDays = parseInt(C.userSettings.stock_due_soon_days || 5, 10);
 	const NEVER = '2999-12-31';
+	const VERSION = '0.4.0';
+
+	// ---------------------------------------------------------------- this device's settings
+	// Kept in this browser, like the Android app keeps them on the device
+	const PREFS_KEY = 'basil.prefs';
+	const PREF_DEFAULTS = {
+		deviceLocation: '', lookup: 'grocy', resultSeconds: 8, sounds: true, vibration: true,
+		sort: 'smart', produce: true, scanOnly: false, ai: false, geminiKey: '', geminiModel: 'gemini-flash-latest'
+	};
+	const readJson = (k) => { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch (e) { return null; } };
+	const prefs = Object.assign({}, PREF_DEFAULTS, readJson(PREFS_KEY) || {});
+	function setPref(key, value)
+	{
+		prefs[key] = value;
+		localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+		emit('prefs', key, value);
+	}
+	// Gemini runs with a key saved in this browser, or through the add-on, which adds its own
+	const aiReady = () => prefs.ai && !!(prefs.geminiKey || C.gemini);
 
 	// ---------------------------------------------------------------- API
 
@@ -89,12 +113,35 @@
 		if (!res.ok)
 		{
 			if (res.status === 401 && !STANDALONE && !PROXIED) location.href = U('/login');
-			throw new Error((json && json.error_message) || res.statusText || 'Request failed');
+			throw httpError(res.status, (json && json.error_message) || res.statusText || 'Request failed');
 		}
 		return json;
 	}
 
+	// Bytes rather than JSON (picture uploads)
+	async function serverRaw(method, path, body)
+	{
+		const headers = { 'Content-Type': 'application/octet-stream' };
+		if (STANDALONE) headers['GROCY-API-KEY'] = C.apiKey;
+		const res = await fetch(API + path, { method, credentials: STANDALONE ? 'omit' : 'same-origin', headers, body });
+		if (!res.ok)
+		{
+			let msg = res.statusText;
+			try { msg = (await res.json()).error_message || msg; } catch (e) { /* not JSON */ }
+			throw httpError(res.status, msg);
+		}
+		return null;
+	}
+
+	function httpError(status, message)
+	{
+		const e = new Error(message || 'Request failed');
+		e.status = status;
+		return e;
+	}
+
 	const api = window.BasilMockApi || serverApi;
+	const raw = window.BasilMockApi ? (m, p, b) => window.BasilMockApi(m, p, b, true) : serverRaw;
 	const get = (p) => api('GET', p);
 	const post = (p, b) => api('POST', p, b || {});
 	const put = (p, b) => api('PUT', p, b || {});
@@ -154,6 +201,19 @@
 		logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/>',
 		undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
 		camera: '<path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3z"/><circle cx="12" cy="13" r="3"/>',
+		snow: '<path d="M2 12h20"/><path d="M12 2v20"/><path d="m20 16-4-4 4-4"/><path d="m4 8 4 4-4 4"/><path d="m16 4-4 4-4-4"/><path d="m8 20 4-4 4 4"/>',
+		cards: '<rect x="7" y="3" width="13" height="16" rx="2"/><path d="M4 7v12a2 2 0 0 0 2 2h10"/>',
+		takeout: '<path d="M4 9h16l-2 11a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1z"/><path d="M8 9V6a4 4 0 0 1 8 0v3"/>',
+		moveDown: '<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/>',
+		printer: '<path d="M6 9V2h12v7"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/>',
+		link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
+		ban: '<circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/>',
+		image: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.09-3.09a2 2 0 0 0-2.82 0L6 21"/>',
+		dots: '<circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/>',
+		note: '<path d="M15.5 3H5a2 2 0 0 0-2 2v14c0 1.1.9 2 2 2h14a2 2 0 0 0 2-2V8.5L15.5 3Z"/><path d="M15 3v6h6"/>',
+		pepper: '<path d="M14 8c3 0 6 2 6 5 0 5-6 9-12 9-2 0-4-1-4-3 0-1 1-2 2-2 4 0 4-9 8-9Z"/><path d="M14 8c0-3 1-5 3-6"/>',
+		back: '<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>',
+		eye: '<path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>',
 		zap: '<path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/>'
 	};
 	const icon = (name, cls) => `<svg class="i ${cls || ''}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ''}</svg>`;
@@ -269,6 +329,307 @@
 		return thumb(recipe || { name: '?' }, 120, cls);
 	}
 
+	const productPictureUrl = (file, px) => '/files/productpictures/' + b64(file) + '?force_serve_as=picture&best_fit_width=' + px + '&best_fit_height=' + px;
+
+	// ---------------------------------------------------------------- pictures into Grocy
+
+	// A picture shrunk so its long side is at most max px, as a JPEG
+	async function shrinkImage(src, max, quality)
+	{
+		let bmp;
+		try { bmp = await createImageBitmap(src, { imageOrientation: 'from-image' }); }
+		catch (e) { bmp = await createImageBitmap(src); }
+		const scale = Math.min(1, (max || 1024) / Math.max(bmp.width, bmp.height));
+		const canvas = document.createElement('canvas');
+		canvas.width = Math.round(bmp.width * scale);
+		canvas.height = Math.round(bmp.height * scale);
+		const ctx = canvas.getContext('2d');
+		ctx.fillStyle = '#fff';
+		ctx.fillRect(0, 0, canvas.width, canvas.height);
+		ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+		if (bmp.close) bmp.close();
+		return new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('The picture couldn’t be read.'))), 'image/jpeg', quality || 0.85));
+	}
+
+	// "basil-<12 hex>.jpg", picked so its base64 (Grocy's file path) has no / or +
+	function newPictureName()
+	{
+		for (;;)
+		{
+			const hex = [...crypto.getRandomValues(new Uint8Array(6))].map((x) => x.toString(16).padStart(2, '0')).join('');
+			const name = `basil-${hex}.jpg`;
+			if (!/[/+]/.test(btoa(name))) return name;
+		}
+	}
+
+	// Uploads a picture (a File, Blob or image) as the product's picture in Grocy
+	async function setProductPicture(productId, src)
+	{
+		const jpeg = await shrinkImage(src, 1024, 0.85);
+		const name = newPictureName();
+		await raw('PUT', '/files/productpictures/' + btoa(name), jpeg);
+		await put(`/objects/products/${productId}`, { picture_file_name: name });
+		const p = S.data.productsById.get(String(productId));
+		if (p) p.picture_file_name = name;
+		blobCache.clear();
+		return name;
+	}
+
+	// Uploads a JPEG to Grocy's user files; the value an image userfield takes
+	async function uploadUserfile(jpeg, title)
+	{
+		const name = newPictureName();
+		await raw('PUT', '/files/userfiles/' + btoa(name), jpeg);
+		const original = (String(title || 'picture').replace(/[^A-Za-z0-9 ._-]/g, '').trim() || 'picture') + '.jpg';
+		return btoa(name) + '_' + b64(original);
+	}
+
+	// Lets the user take or choose a photo; resolves with the file, or null
+	function choosePhoto(capture)
+	{
+		return new Promise((resolve) =>
+		{
+			const input = document.createElement('input');
+			input.type = 'file';
+			input.accept = 'image/*';
+			if (capture) input.capture = 'environment';
+			input.addEventListener('change', () => resolve(input.files[0] || null));
+			input.addEventListener('cancel', () => resolve(null));
+			input.click();
+		});
+	}
+
+	// Full-size view of a picture; tap anywhere to close
+	function viewPhoto(apiPath)
+	{
+		const el = document.createElement('div');
+		el.className = 'photo-view';
+		el.innerHTML = imgTag(apiPath.replace(/best_fit_(width|height)=\d+/g, 'best_fit_$1=1080'));
+		el.addEventListener('click', () => { el.classList.remove('open'); setTimeout(() => el.remove(), 200); });
+		document.body.append(el);
+		hydrateImages(el);
+		requestAnimationFrame(() => el.classList.add('open'));
+	}
+
+	// ---------------------------------------------------------------- labels, sounds, vibration
+
+	const labels = () => flag('LABEL_PRINTER');
+	const printEntry = (entryId) => get(`/stock/entry/${entryId}/printlabel`);
+	const printProduct = (productId) => get(`/stock/products/${productId}/printlabel`);
+
+	// Kenney's Interface Sounds (CC0), as Basil for Android plays them. Browsers that can't
+	// play Ogg (Safari) get a short tone instead.
+	const SOUNDS = { error: [330, 0.18, 'square'], server: [200, 0.3, 'sawtooth'], printed: [880, 0.12, 'sine'], undone: [520, 0.14, 'triangle'] };
+	const soundFiles = { error: 'scan_error', server: 'scan_server_error', printed: 'scan_printed', undone: 'scan_undone' };
+	let audioCtx = null;
+	function sound(name)
+	{
+		if (!prefs.sounds || !SOUNDS[name]) return;
+		const a = new Audio();
+		if (a.canPlayType('audio/ogg; codecs=vorbis'))
+		{
+			a.src = `${ASSETS}sounds/${soundFiles[name]}.ogg`;
+			a.play().catch(() => {});
+			return;
+		}
+		try
+		{
+			audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+			const [freq, len, type] = SOUNDS[name];
+			const osc = audioCtx.createOscillator(), gain = audioCtx.createGain();
+			osc.type = type;
+			osc.frequency.value = freq;
+			gain.gain.setValueAtTime(0.12, audioCtx.currentTime);
+			gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + len);
+			osc.connect(gain).connect(audioCtx.destination);
+			osc.start();
+			osc.stop(audioCtx.currentTime + len);
+		}
+		catch (e) { /* no sound here */ }
+	}
+
+	const buzz = (pattern) => { if (prefs.vibration && navigator.vibrate && (!navigator.userActivation || navigator.userActivation.hasBeenActive)) navigator.vibrate(pattern); };
+
+	// ---------------------------------------------------------------- dialogs
+	// Small centred dialogs that sit above sheets. Each resolves when answered.
+
+	function dialog(html, onOpen)
+	{
+		return new Promise((resolve) =>
+		{
+			const scrim = document.createElement('div');
+			scrim.className = 'dlg-scrim';
+			scrim.innerHTML = `<div class="dlg" role="alertdialog" aria-modal="true">${html}</div>`;
+			const box = scrim.firstChild;
+			const done = (value) =>
+			{
+				scrim.classList.remove('open');
+				setTimeout(() => scrim.remove(), 180);
+				document.removeEventListener('keydown', onKey, true);
+				resolve(value);
+			};
+			const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); done(null); } };
+			scrim.addEventListener('click', (e) =>
+			{
+				if (e.target === scrim) return done(null);
+				const b = e.target.closest('[data-dlg]');
+				if (b) { e.preventDefault(); e.stopPropagation(); done(b.dataset.dlg === 'cancel' ? null : b.dataset.dlg); }
+			});
+			document.addEventListener('keydown', onKey, true);
+			document.body.append(scrim);
+			requestAnimationFrame(() => scrim.classList.add('open'));
+			if (onOpen) onOpen(box, done);
+		});
+	}
+
+	// Yes/no. Resolves true for the OK button.
+	async function confirmDialog(o)
+	{
+		const r = await dialog(`
+			${o.icon ? `<div class="dlg-icon ${o.danger ? 'danger' : ''}">${icon(o.icon)}</div>` : ''}
+			<h3>${esc(o.title)}</h3>
+			${o.body ? `<p>${esc(o.body)}</p>` : ''}
+			<div class="dlg-btns">
+				<button class="btn" data-dlg="cancel">${esc(o.cancel || 'Cancel')}</button>
+				<button class="btn ${o.danger ? 'danger' : 'primary'}" data-dlg="ok">${esc(o.ok || 'OK')}</button>
+			</div>`);
+		return r === 'ok';
+	}
+
+	// One choice from a list. items: [{ value, label, sub, right }]. Resolves the value or null.
+	async function pickDialog(o)
+	{
+		const r = await dialog(`
+			<h3>${esc(o.title)}</h3>
+			${o.body ? `<p>${esc(o.body)}</p>` : ''}
+			<div class="dlg-list">
+				${o.items.map((it, i) => `${it.divider ? '<hr>' : ''}<button class="dlg-item" data-dlg="${i}"><span><b>${esc(it.label)}</b>${it.sub ? `<small>${esc(it.sub)}</small>` : ''}</span>${it.right ? `<em>${esc(it.right)}</em>` : ''}</button>`).join('')}
+			</div>
+			<div class="dlg-btns"><button class="btn" data-dlg="cancel">Cancel</button></div>`);
+		return r == null ? null : o.items[parseInt(r, 10)].value;
+	}
+
+	// A whole number with − and + and preset chips. Resolves the number or null.
+	function numberDialog(o)
+	{
+		let n = o.start || 1;
+		const min = o.min == null ? 1 : o.min, max = o.max || 9999;
+		return dialog(`
+			<h3>${esc(o.title)}</h3>
+			${o.body ? `<p>${esc(o.body)}</p>` : ''}
+			${o.sub ? `<p class="faint">${esc(o.sub)}</p>` : ''}
+			<div class="dlg-stepper">
+				<button class="step" data-n="-1" aria-label="Less">${icon('minus')}</button>
+				<output>${n}</output>
+				<button class="step" data-n="1" aria-label="More">${icon('plus')}</button>
+			</div>
+			${o.presets ? `<div class="chips center">${o.presets.map((x) => `<button class="chip" data-set="${x}">${x}</button>`).join('')}</div>` : ''}
+			<div class="dlg-btns">
+				<button class="btn" data-dlg="cancel">Cancel</button>
+				<button class="btn primary" data-dlg="ok">${esc(o.ok || 'Save')}</button>
+			</div>`, (box) =>
+		{
+			const out = box.querySelector('output');
+			const show = () => { out.textContent = n; box.querySelectorAll('[data-set]').forEach((c) => c.classList.toggle('on', +c.dataset.set === n)); };
+			show();
+			box.addEventListener('click', (e) =>
+			{
+				const step = e.target.closest('[data-n]'), set = e.target.closest('[data-set]');
+				if (step) n = Math.max(min, Math.min(max, n + parseInt(step.dataset.n, 10)));
+				if (set) n = parseInt(set.dataset.set, 10);
+				show();
+			});
+		}).then((r) => (r === 'ok' ? n : null));
+	}
+
+	// A date with day/month/year steppers and +1 day/week/month/year. Resolves YYYY-MM-DD or null.
+	function dateDialog(o)
+	{
+		let d = o.start ? parseDay(o.start) : today();
+		return dialog(`
+			<h3>${esc(o.title)}</h3>
+			${o.body ? `<p>${esc(o.body)}</p>` : ''}
+			<div class="dlg-date">
+				${['m', 'd', 'y'].map((k) => `<div><button class="step" data-k="${k}" data-n="1">${icon('chevU')}</button><output data-out="${k}"></output><button class="step" data-k="${k}" data-n="-1">${icon('chevD')}</button></div>`).join('')}
+			</div>
+			<div class="chips center">
+				<button class="chip" data-add="d">+1 day</button><button class="chip" data-add="w">+1 week</button>
+				<button class="chip" data-add="m">+1 month</button><button class="chip" data-add="y">+1 year</button>
+			</div>
+			${o.none ? '<button class="btn block" data-dlg="none" style="margin-top:6px">No due date</button>' : ''}
+			<div class="dlg-btns">
+				<button class="btn" data-dlg="cancel">Cancel</button>
+				<button class="btn primary" data-dlg="ok">${esc(o.ok || 'Save')}</button>
+			</div>`, (box) =>
+		{
+			const show = () =>
+			{
+				box.querySelector('[data-out="m"]').textContent = d.toLocaleDateString(C.locale, { month: 'short' });
+				box.querySelector('[data-out="d"]').textContent = d.getDate();
+				box.querySelector('[data-out="y"]').textContent = d.getFullYear();
+			};
+			const shift = (k, n) =>
+			{
+				const x = new Date(d);
+				if (k === 'd') x.setDate(x.getDate() + n);
+				if (k === 'w') x.setDate(x.getDate() + 7 * n);
+				if (k === 'm') x.setMonth(x.getMonth() + n);
+				if (k === 'y') x.setFullYear(x.getFullYear() + n);
+				d = x;
+			};
+			show();
+			box.addEventListener('click', (e) =>
+			{
+				const step = e.target.closest('[data-k]'), add = e.target.closest('[data-add]');
+				if (step) shift(step.dataset.k, parseInt(step.dataset.n, 10));
+				if (add) shift(add.dataset.add, 1);
+				show();
+			});
+		}).then((r) => (r === 'ok' ? iso(d) : r === 'none' ? NEVER : null));
+	}
+
+	// ---------------------------------------------------------------- Grocycode QR
+
+	let writerPromise = null;
+	function loadScriptOnce(src)
+	{
+		return new Promise((resolve, reject) =>
+		{
+			const el = document.createElement('script');
+			el.src = src;
+			el.onload = resolve;
+			el.onerror = () => reject(new Error('Part of Basil couldn’t load.'));
+			document.head.append(el);
+		});
+	}
+
+	// An SVG QR code of text, drawn in the browser by zxing-wasm's writer
+	async function qrSvg(text)
+	{
+		if (!writerPromise)
+		{
+			writerPromise = (async () =>
+			{
+				// The writer's script names itself ZXingWASM, like the reader's: keep both
+				await (B.readerLoading || Promise.resolve()).catch(() => {});
+				const reader = window.ZXingWASM;
+				await loadScriptOnce(ASSETS + 'zxing-3.1.9/zxing-writer.js');
+				const writer = window.ZXingWASM;
+				if (reader) window.ZXingWASM = reader;
+				await writer.prepareZXingModule({
+					overrides: { locateFile: (path, prefix) => (path.endsWith('.wasm') ? ASSETS + 'zxing-3.1.9/' + path : prefix + path) },
+					fireImmediately: true
+				});
+				return writer;
+			})();
+			writerPromise.catch(() => { writerPromise = null; });
+		}
+		const w = await writerPromise;
+		const r = await w.writeBarcode(text, { format: 'QRCode', scale: 6, withQuietZones: true });
+		if (r.error) throw new Error(r.error);
+		return r.svg;
+	}
+
 	// Dates are handled as local calendar days (YYYY-MM-DD)
 	const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 	const parseDay = (s) => { const [y, m, d] = s.slice(0, 10).split('-').map(Number); return new Date(y, m - 1, d); };
@@ -284,12 +645,14 @@
 		loaded: false,
 		data: {
 			products: [], productsById: new Map(), stock: [], stockById: new Map(), locations: [], groups: [], qus: [],
-			stockLocations: [], missing: [], missingById: new Map(),
+			entries: [], entriesByProduct: new Map(), barcodes: [], barcodesByProduct: new Map(),
+			rows: [], rowsById: new Map(), missing: [], missingById: new Map(),
 			lists: [], shopping: [], mealplan: [], recipes: [], sections: [], fulfillment: []
 		},
+		userfields: new Set(),
 		ui: {
 			q: '', loc: 'all', showAll: false, onlyLow: false, onlyDue: false, group: 'all',
-			listId: 1, lowOpen: true, dueOpen: false,
+			listId: 1, listOpen: true, lowOpen: false, dueOpen: false,
 			weekOffset: 0, makeOpen: false,
 			scanMode: 'purchase', scans: []
 		},
@@ -309,19 +672,59 @@
 
 	const amountText = (amount, quId) => `${nf.format(amount)} ${quName(quId, amount)}`.trim();
 
+	// ---------------------------------------------------------------- Grocy userfields
+	// Grocy lists rows with their userfields; a checkbox is ticked as "1", true or similar.
+
+	const truthy = (v) => v === true || (typeof v === 'number' && v !== 0) || /^(1|1\.0|true|yes|on)$/i.test(String(v == null ? '' : v).trim());
+	const ufv = (row, name) => (row && row.userfields ? row.userfields[name] : undefined);
+	const flagged = (row, name) => truthy(ufv(row, name));
+
+	// The fields Basil for Android creates on connect, so both apps share them
+	const BASIL_USERFIELDS = [
+		{ entity: 'product_groups', name: 'expiration_strategy', caption: 'Expiration Strategy', type: 'preset-list', config: { presets: { not_required: 'Not Required', ai_estimate: 'AI Estimate', user_entry: 'User Entry' }, default_value: 'ai_estimate' } },
+		{ entity: 'product_barcodes', name: 'auto_print_label', caption: 'Auto Print Label', type: 'checkbox' },
+		{ entity: 'products', name: 'do_not_buy', caption: 'Do Not Buy', type: 'checkbox' },
+		{ entity: 'products', name: 'parent_product', caption: 'Parent Product', type: 'checkbox' },
+		{ entity: 'products', name: 'leftover', caption: 'Leftover', type: 'checkbox' },
+		{ entity: 'meal_plan', name: 'instructions', caption: 'Instructions', type: 'text-multi-line' },
+		{ entity: 'meal_plan', name: 'ai_generated', caption: 'AI Generated', type: 'checkbox' },
+		{ entity: 'meal_plan', name: 'picture', caption: 'Picture', type: 'image' }
+	];
+
+	async function ensureUserfields()
+	{
+		try
+		{
+			const have = await get('/objects/userfields');
+			S.userfields = new Set(have.map((f) => f.entity + '.' + f.name));
+			for (const f of BASIL_USERFIELDS)
+			{
+				if (S.userfields.has(f.entity + '.' + f.name)) continue;
+				const body = { entity: f.entity, name: f.name, caption: f.caption, type: f.type, show_as_column_in_tables: 0 };
+				if (f.config) body.config = JSON.stringify(f.config);
+				try
+				{
+					await post('/objects/userfields', body);
+					S.userfields.add(f.entity + '.' + f.name);
+				}
+				catch (e) { /* this Grocy user can't change master data */ }
+			}
+		}
+		catch (e) { /* older Grocy: carry on without */ }
+	}
+
 	// ---------------------------------------------------------------- loading
 
 	async function loadStock()
 	{
-		const due = DUE_SOON_DAYS;
-		const [products, locations, groups, qus, stock, stockLocations, volatile] = await Promise.all([
+		const [products, locations, groups, qus, stock, entries, barcodes] = await Promise.all([
 			get('/objects/products?query[]=active=1&order=name:asc'),
 			get('/objects/locations?query[]=active=1&order=name:asc'),
 			get('/objects/product_groups?query[]=active=1&order=name:asc'),
 			get('/objects/quantity_units'),
 			get('/stock'),
-			get('/objects/stock_current_locations'),
-			get('/stock/volatile?due_soon_days=' + due)
+			get('/objects/stock'),
+			get('/objects/product_barcodes')
 		]);
 		const d = S.data;
 		d.products = products.sort(byName);
@@ -331,9 +734,42 @@
 		d.qus = qus;
 		d.stock = stock;
 		d.stockById = new Map(stock.map((s) => [String(s.product_id), s]));
-		d.stockLocations = stockLocations;
-		d.missing = volatile.missing_products || [];
-		d.missingById = new Map(d.missing.map((m) => [String(m.id), m]));
+		d.entries = entries;
+		d.entriesByProduct = new Map();
+		for (const e of entries)
+		{
+			const k = String(e.product_id);
+			if (!d.entriesByProduct.has(k)) d.entriesByProduct.set(k, []);
+			d.entriesByProduct.get(k).push(e);
+		}
+		d.barcodes = barcodes;
+		d.barcodesByProduct = new Map();
+		for (const b of barcodes)
+		{
+			const k = String(b.product_id);
+			if (!d.barcodesByProduct.has(k)) d.barcodesByProduct.set(k, []);
+			d.barcodesByProduct.get(k).push(b.barcode);
+		}
+		d.rows = d.products.filter((p) => !isParent(p)).map(makeRow);
+		d.rowsById = new Map(d.rows.map((r) => [String(r.p.id), r]));
+		d.missing = d.rows.filter((r) => r.low);
+		d.missingById = new Map(d.missing.map((r) => [String(r.p.id), r]));
+		cleanLeftovers();
+	}
+
+	// Generic parents (Basil's enrichment makes them) only gather their children's stock
+	const isParent = (p) => flagged(p, 'parent_product');
+
+	// A leftover that's been eaten has no reason to stay in Grocy
+	function cleanLeftovers()
+	{
+		const old = Date.now() - 5 * 60000;
+		for (const r of S.data.rows)
+		{
+			if (r.amount > 0 || !flagged(r.p, 'leftover')) continue;
+			if (r.p.row_created_timestamp && new Date(r.p.row_created_timestamp.replace(' ', 'T')).getTime() > old) continue;
+			del(`/objects/products/${r.p.id}`).catch(() => {});
+		}
 	}
 
 	async function loadShop()
@@ -347,29 +783,6 @@
 		if (!lists.some((l) => l.id == S.ui.listId) && lists.length) S.ui.listId = lists[0].id;
 	}
 
-	function weekRange(offset)
-	{
-		const t = today();
-		const first = C.calendarFirstDayOfWeek !== '' ? parseInt(C.calendarFirstDayOfWeek, 10) : 1;
-		const start = addDays(t, -((t.getDay() - first + 7) % 7) + offset * 7);
-		return { start, end: addDays(start, 6) };
-	}
-
-	async function loadPlan()
-	{
-		const { start, end } = weekRange(S.ui.weekOffset);
-		const [plan, recipes, sections, fulfillment] = await Promise.all([
-			get(`/objects/meal_plan?query[]=day>=${iso(start)}&query[]=day<=${iso(end)}`),
-			get('/objects/recipes?query[]=type=normal'),
-			get('/objects/meal_plan_sections'),
-			get('/recipes/fulfillment').catch(() => [])
-		]);
-		S.data.mealplan = plan;
-		S.data.recipes = recipes;
-		S.data.sections = sections.sort((a, b) => (a.sort_number || 0) - (b.sort_number || 0));
-		S.data.fulfillment = fulfillment;
-	}
-
 	async function refresh(silent)
 	{
 		const btn = $('[data-act="refresh"]');
@@ -378,7 +791,7 @@
 		{
 			const jobs = [loadStock()];
 			if (flag('SHOPPINGLIST')) jobs.push(loadShop());
-			if (S.route === 'plan') jobs.push(loadPlan());
+			for (const load of B.loaders) jobs.push(load());
 			await Promise.all(jobs);
 			S.loaded = true;
 		}
@@ -396,16 +809,21 @@
 
 	// ---------------------------------------------------------------- stock model
 
-	function dueInfo(row, product)
+	// A real due date, not blank or Grocy's 2999-12-31 "never"
+	const realDate = (s) => !!s && s.slice(0, 4) >= '1970' && s.slice(0, 4) < '2900';
+
+	// How a due date reads, and how urgent it is. With a purchase date, frac is the share of
+	// its shelf life that has passed, so the bar fills up over time.
+	function dueInfo(due, purchased, product)
 	{
-		if (!row || !row.best_before_date || row.best_before_date.startsWith(NEVER) || !(row.amount > 0)) return null;
-		const days = daysUntil(row.best_before_date);
+		if (!realDate(due)) return null;
+		const days = daysUntil(due);
 		const expires = product && product.due_type == 2;
 		let level = 'ok', label;
 		if (days < 0)
 		{
 			level = 'red';
-			label = expires ? `Expired ${-days}d ago` : `Overdue ${-days}d`;
+			label = expires ? `Expired ${-days}d ago` : `${-days} day${days === -1 ? '' : 's'} overdue`;
 		}
 		else if (days === 0)
 		{
@@ -414,55 +832,84 @@
 		}
 		else
 		{
-			if (days <= DUE_SOON_DAYS) level = 'warn';
-			label = `Due in ${days} day${days === 1 ? '' : 's'}`;
+			if (days <= C.dueSoonDays) level = 'warn';
+			label = days === 1 ? (expires ? 'Expires tomorrow' : 'Due tomorrow') : `${expires ? 'Expires' : 'Due'} in ${days} days`;
 		}
-		const span = Math.max(parseInt(product && product.default_best_before_days, 10) || 0, 14);
-		const frac = Math.max(0.03, Math.min(1, days / span));
+		let frac = null;
+		if (realDate(purchased) && purchased.slice(0, 10) < due.slice(0, 10))
+		{
+			const span = (parseDay(due) - parseDay(purchased)) / 86400000;
+			frac = Math.max(0.03, Math.min(1, (today() - parseDay(purchased)) / 86400000 / span));
+		}
 		return { days, level, label, frac, expires };
+	}
+
+	// Everything Basil shows about one product, from its stock entries
+	function makeRow(p)
+	{
+		const ents = (S.data.entriesByProduct && S.data.entriesByProduct.get(String(p.id))) || [];
+		const byLoc = new Map();
+		let amount = 0, opened = 0, soonest = null;
+		for (const e of ents)
+		{
+			const a = parseFloat(e.amount) || 0;
+			amount += a;
+			if (e.open == 1) opened += a;
+			const k = String(e.location_id);
+			if (!byLoc.has(k)) byLoc.set(k, { id: k, amount: 0, opened: 0, due: null });
+			const l = byLoc.get(k);
+			l.amount += a;
+			if (e.open == 1) l.opened += a;
+			if (realDate(e.best_before_date) && (!l.due || e.best_before_date < l.due)) l.due = e.best_before_date;
+			if (realDate(e.best_before_date) && (!soonest || e.best_before_date < soonest.best_before_date)) soonest = e;
+		}
+		const locs = [...byLoc.values()].filter((l) => l.amount > 0).sort((a, b) => b.amount - a.amount);
+		const latest = ents.reduce((m, e) => (e.purchased_date && (!m || e.purchased_date > m) ? e.purchased_date : m), null);
+		const min = parseFloat(p.min_stock_amount) || 0;
+		const low = min > 0 && amount <= min;
+		const due = soonest ? dueInfo(soonest.best_before_date, soonest.purchased_date, p) : null;
+		const locSummary = locs.length === 1 ? (loc(locs[0].id) || {}).name || ''
+			: locs.length ? locs.map((l) => `${(loc(l.id) || {}).name || '?'} ${nf.format(l.amount)}`).join(' · ')
+			: (loc(p.location_id) || {}).name || '';
+		return {
+			p, amount, opened, locs, locIds: locs.length ? locs.map((l) => l.id) : [], locSummary,
+			low, min, restock: Math.max(1, Math.ceil(min - amount)), dnb: flagged(p, 'do_not_buy'),
+			due, dueDate: soonest ? soonest.best_before_date : null, purchased: (soonest && soonest.purchased_date) || latest
+		};
 	}
 
 	function productRows()
 	{
-		const d = S.data;
-		const rows = [];
-		const seen = new Set();
-		for (const s of d.stock)
-		{
-			const p = s.product || d.productsById.get(String(s.product_id));
-			if (!p) continue;
-			seen.add(String(p.id));
-			rows.push(makeRow(p, s));
-		}
-		for (const p of d.products)
-		{
-			if (seen.has(String(p.id))) continue;
-			rows.push(makeRow(p, null));
-		}
-		return rows;
+		return S.data.rows || [];
 	}
 
-	function makeRow(p, s)
-	{
-		const agg = s && s.is_aggregated_amount == 1;
-		const amount = s ? parseFloat(agg ? s.amount_aggregated : s.amount) || 0 : 0;
-		const opened = s ? parseFloat(agg ? s.amount_opened_aggregated : s.amount_opened) || 0 : 0;
-		const locIds = S.data.stockLocations.filter((x) => x.product_id == p.id && x.amount > 0).map((x) => String(x.location_id));
-		const low = S.data.missingById.has(String(p.id));
-		const due = dueInfo(s, p);
-		let rank = 5;
-		if (due && due.level === 'red') rank = 0;
-		else if (due && due.level === 'warn') rank = 1;
-		else if (low && amount > 0) rank = 2;
-		else if (amount > 0) rank = 3;
-		return { p, s, amount, opened, locIds: locIds.length ? locIds : (amount > 0 ? [String(p.location_id)] : []), low, due, rank };
-	}
+	const stripHtml = (h) => String(h || '').replace(/<[^>]*>/g, ' ');
 
+	// Every word of the search appears in the product's name, group, locations, notes or barcodes
 	function matchesQuery(row, q)
 	{
 		if (!q) return true;
-		const hay = (row.p.name + ' ' + (grp(row.p.product_group_id) || {}).name + ' ' + (row.p.description || '')).toLowerCase();
-		return q.toLowerCase().split(/\s+/).every((w) => hay.includes(w));
+		const p = row.p;
+		const hay = [p.name, (grp(p.product_group_id) || {}).name, row.locSummary, (loc(p.location_id) || {}).name, stripHtml(p.description),
+			...((S.data.barcodesByProduct && S.data.barcodesByProduct.get(String(p.id))) || [])].join(' ').toLowerCase();
+		return q.toLowerCase().split(/\s+/).filter(Boolean).every((w) => hay.includes(w));
+	}
+
+	// Restates a stock entry with some fields changed: Grocy replaces the whole entry
+	function putEntry(e, changes)
+	{
+		const body = Object.assign({
+			amount: parseFloat(e.amount),
+			open: e.open == 1,
+			best_before_date: (e.best_before_date || NEVER).slice(0, 10),
+			purchased_date: e.purchased_date ? e.purchased_date.slice(0, 10) : undefined,
+			price: e.price,
+			location_id: e.location_id,
+			shopping_location_id: e.shopping_location_id,
+			note: e.note
+		}, changes || {});
+		Object.keys(body).forEach((k) => (body[k] == null) && delete body[k]);
+		return put(`/stock/entry/${e.id}`, body);
 	}
 
 	// ---------------------------------------------------------------- shell
@@ -470,7 +917,7 @@
 	let NAV = [], CLASSIC = [];
 	function buildNav()
 	{
-	NAV = [
+	NAV = prefs.scanOnly && flag('STOCK') ? [{ id: 'scan', label: 'Scan', icon: 'scan', on: true }] : [
 		{ id: 'scan', label: 'Scan', icon: 'scan', on: flag('STOCK') },
 		{ id: 'stock', label: 'Stock', icon: 'box', on: flag('STOCK') },
 		{ id: 'plan', label: 'Plan', icon: 'utensils', on: flag('RECIPES') },
@@ -499,6 +946,7 @@
 	function renderShell()
 	{
 		document.documentElement.dataset.theme = S.theme;
+		document.body.classList.toggle('scan-only', NAV.length === 1);
 		$('#app').innerHTML = `
 			<div class="shell">
 				<nav class="sidenav" aria-label="Main"></nav>
@@ -509,6 +957,9 @@
 		renderNav();
 	}
 
+	// Three twinkling stars: meal ideas are ready
+	const NEWS = '<span class="sparkles" aria-label="meal ideas ready"><i></i><i></i><i></i></span>';
+
 	function renderNav()
 	{
 		const badge = shopBadge();
@@ -517,7 +968,7 @@
 		if (!side) return;
 		side.innerHTML = `
 			<a class="brand" href="#/stock" aria-label="Basil">${brandMark()}</a>
-			${NAV.map((n) => `<a class="nav-item ${S.route === n.id ? 'active' : ''}" href="#/${n.id}">${icon(n.icon)}<span>${n.label}</span>${n.id === 'shop' && badge ? `<span class="count">${badge}</span>` : ''}</a>`).join('')}
+			${NAV.map((n) => `<a class="nav-item ${S.route === n.id ? 'active' : ''}" href="#/${n.id}">${icon(n.icon)}<span>${n.label}</span>${n.id === 'shop' && badge ? `<span class="count">${badge}</span>` : ''}${n.id === 'plan' && S.ui.planNews ? NEWS : ''}</a>`).join('')}
 			${LINKS ? `<div class="nav-label">In Grocy</div>
 			${CLASSIC.slice(0, -1).map((n) => `<a class="nav-item" href="${U(n.href)}">${icon(n.icon)}<span>${n.label}</span></a>`).join('')}
 			<div class="spacer"></div>
@@ -525,7 +976,7 @@
 		bar.style.gridTemplateColumns = `repeat(${NAV.length}, 1fr)`;
 		bar.innerHTML = NAV.map((n) => `
 			<a class="tab ${S.route === n.id ? 'active' : ''}" href="#/${n.id}">
-				<span class="pill">${icon(n.icon)}${n.id === 'shop' && badge ? `<span class="badge">${badge}</span>` : ''}</span>${n.label}
+				<span class="pill ${n.id === 'plan' && S.ui.planNews ? 'news' : ''}">${icon(n.icon)}${n.id === 'shop' && badge ? `<span class="badge">${badge}</span>` : ''}${n.id === 'plan' && S.ui.planNews ? NEWS : ''}</span>${n.label}
 			</a>`).join('');
 	}
 
@@ -536,8 +987,8 @@
 				<a class="brand" href="#/stock" aria-label="Basil">${brandMark()}</a>
 				<h1 class="page-title">${esc(title || '')}</h1>
 				${extra || ''}
-				<button class="icon-btn" data-act="theme" title="Toggle theme">${icon(S.theme === 'dark' ? 'sun' : 'moon')}</button>
-				<button class="icon-btn" data-act="refresh" title="Refresh">${icon('refresh')}</button>
+				<button class="icon-btn" data-act="refresh" title="Sync with Grocy">${icon('refresh')}</button>
+				<button class="icon-btn" data-act="settings" title="Settings">${icon('settings')}</button>
 			</header>`;
 	}
 
@@ -551,1057 +1002,7 @@
 			v.innerHTML = topbar(NAV.find((n) => n.id === r)?.label) + `<div class="stack">${'<div class="skeleton"></div>'.repeat(5)}</div>`;
 			return;
 		}
-		if (r === 'stock') renderStock(v);
-		else if (r === 'shop') renderShop(v);
-		else if (r === 'plan') renderPlan(v);
-		else if (r === 'scan') renderScan(v);
-		else renderMore(v);
-	}
-
-	// ---------------------------------------------------------------- Stock view
-
-	function renderStock(v)
-	{
-		v.innerHTML = `
-			${topbar('Stock')}
-			<div class="stock-controls">
-				<label class="search">
-					${icon('search')}
-					<input id="stock-q" type="search" placeholder="Search products or scan a barcode" autocomplete="off" value="${esc(S.ui.q)}">
-					${S.ui.q ? `<button class="icon-btn" data-act="clear-q" title="Clear">${icon('x')}</button>`
-						: cameraUnavailable() ? `<span class="hint">${icon('qr')}</span>`
-						: `<button class="icon-btn hint" data-act="cam-search" title="Scan a barcode with the camera">${icon('camera')}</button>`}
-				</label>
-				<div id="stock-dyn"></div>
-			</div>
-			<div id="stock-list"></div>
-			<a class="fab" href="#/scan" title="Scan in">${icon('plus')}</a>`;
-		renderStockDynamic();
-	}
-
-	function renderStockDynamic()
-	{
-		const dyn = $('#stock-dyn');
-		if (!dyn) return;
-		const keepScroll = [...dyn.querySelectorAll('.scroller')].map((s) => s.scrollLeft);
-		const all = productRows().filter((r) => matchesQuery(r, S.ui.q));
-		const visibleBase = all.filter((r) => S.ui.showAll || S.ui.q || r.amount > 0 || r.low);
-
-		const tiles = [{ id: 'all', name: 'All', icon: 'archive', rows: visibleBase }]
-			.concat(S.data.locations.map((l) => ({ id: String(l.id), name: l.name, icon: 'pin', rows: visibleBase.filter((r) => r.locIds.includes(String(l.id))) })));
-
-		const lowCount = all.filter((r) => r.low).length;
-		const dueCount = all.filter((r) => r.due && r.due.level !== 'ok').length;
-		const usedGroups = S.data.groups.filter((g) => visibleBase.some((r) => r.p.product_group_id == g.id));
-
-		dyn.innerHTML = `
-			<div class="scroller">
-				${tiles.map((t) =>
-				{
-					const low = t.rows.filter((r) => r.low).length;
-					return `<button class="loc-tile ${S.ui.loc === t.id ? 'active' : ''}" data-act="loc" data-id="${t.id}">
-						<div class="name">${icon(t.icon)}${esc(t.name)}</div>
-						<div class="num">${t.rows.length}${low ? `<span class="low">${low} low</span>` : ''}</div>
-					</button>`;
-				}).join('')}
-			</div>
-			<div class="scroller">
-				<button class="chip" data-act="toggle-all">${icon(S.ui.showAll ? 'archive' : 'checkCircle')}${S.ui.showAll ? 'All products' : 'In stock'} ${icon('swap')}</button>
-				<button class="chip ${S.ui.onlyDue ? 'on' : ''}" data-act="only-due">${icon('clock')}Due soon (${dueCount})</button>
-				<button class="chip ${S.ui.onlyLow ? 'on' : ''}" data-act="only-low">${icon('alert')}Low stock (${lowCount})</button>
-				<button class="chip ${S.ui.group === 'all' ? 'on' : ''}" data-act="group" data-id="all">All groups</button>
-				${usedGroups.map((g) => `<button class="chip ${S.ui.group == g.id ? 'on' : ''}" data-act="group" data-id="${g.id}">${esc(g.name)}</button>`).join('')}
-			</div>`;
-		dyn.querySelectorAll('.scroller').forEach((s, i) => { s.scrollLeft = keepScroll[i] || 0; });
-
-		let rows = visibleBase;
-		if (S.ui.loc !== 'all') rows = rows.filter((r) => r.locIds.includes(S.ui.loc));
-		if (S.ui.onlyLow) rows = rows.filter((r) => r.low);
-		if (S.ui.onlyDue) rows = rows.filter((r) => r.due && r.due.level !== 'ok');
-		if (S.ui.group !== 'all') rows = rows.filter((r) => r.p.product_group_id == S.ui.group);
-		rows.sort((a, b) => a.rank - b.rank || (a.due && b.due ? a.due.days - b.due.days : 0) || byName(a.p, b.p));
-
-		const list = $('#stock-list');
-		if (!rows.length)
-		{
-			list.innerHTML = `<div class="empty">${icon('box')}<div>${S.ui.q ? `Nothing matches “${esc(S.ui.q)}”` : 'Nothing here yet'}</div></div>`;
-			return;
-		}
-		list.innerHTML = `<div class="grid">${rows.map(productCard).join('')}</div>`;
-	}
-
-	function productCard(r)
-	{
-		const p = r.p;
-		const locNames = r.locIds.map((id) => (loc(id) || {}).name).filter(Boolean);
-		const meta = [locNames.join(', ') || (loc(p.location_id) || {}).name, (grp(p.product_group_id) || {}).name].filter(Boolean).join(' • ');
-		const tags = [];
-		if (r.opened > 0) tags.push(`<span class="tag green">Opened${r.opened !== r.amount ? ' ' + nf.format(r.opened) : ''}</span>`);
-		if (r.low) tags.push('<span class="tag">Low stock</span>');
-		if (r.due && r.due.level === 'red') tags.push(`<span class="tag red">${esc(r.due.label)}</span>`);
-		const cls = r.due && r.due.level === 'red' ? 'bad' : (r.due && r.due.level === 'warn') || r.low ? 'warn' : '';
-		return `
-			<button class="card product-card ${cls} ${r.amount > 0 ? '' : 'out'}" data-act="product" data-id="${p.id}">
-				${thumb(p)}
-				<div class="body">
-					<div class="title">${esc(p.name)}</div>
-					<div class="meta">${esc(meta)}</div>
-					<div class="row"><span class="amount">${r.amount > 0 ? esc(amountText(r.amount, p.qu_id_stock)) : 'Out of stock'}</span>${tags.join('')}</div>
-					${r.due && r.due.level !== 'red' ? `
-					<div class="duebar">
-						<div class="track"><div class="fill ${r.due.level === 'warn' ? 'warn' : ''}" style="width:${(r.due.frac * 100).toFixed(1)}%"></div></div>
-						<span class="lbl ${r.due.level === 'warn' ? 'warn' : ''}">${esc(r.due.label)}</span>
-					</div>` : ''}
-				</div>
-			</button>`;
-	}
-
-	// ---------------------------------------------------------------- Product sheet
-
-	async function openProduct(id)
-	{
-		const p = S.data.productsById.get(String(id));
-		if (!p) return;
-		const sheet = openSheet(`<h2>${esc(p.name)}</h2><div class="skeleton"></div>`);
-		try
-		{
-			const [details, entries] = await Promise.all([
-				get(`/stock/products/${id}`),
-				get(`/stock/products/${id}/entries`)
-			]);
-			if (!sheet.isConnected) return;
-			sheet.innerHTML = productSheetHtml(p, details, entries);
-		}
-		catch (e)
-		{
-			sheet.innerHTML = `<h2>${esc(p.name)}</h2><div class="empty">${esc(e.message)}</div>`;
-		}
-	}
-
-	function productSheetHtml(p, details, entries)
-	{
-		const amount = parseFloat(details.stock_amount) || 0;
-		const opened = parseFloat(details.stock_amount_opened) || 0;
-		const inList = S.data.shopping.some((i) => i.product_id == p.id && i.shopping_list_id == S.ui.listId && i.done != 1);
-		const location = details.location ? details.location.name : (loc(p.location_id) || {}).name || '';
-		const batches = (entries || []).slice().sort((a, b) => a.best_before_date.localeCompare(b.best_before_date));
-		const batchHtml = batches.slice(0, 8).map((e) =>
-		{
-			const never = e.best_before_date.startsWith(NEVER);
-			const sealed = e.open == 1 ? 'opened' : 'sealed';
-			return `<div class="batch"><b>${never ? 'No due date' : 'Due ' + esc(fmtDay(parseDay(e.best_before_date)))}</b><span>${nf.format(e.amount)} ${sealed}${e.location_id != p.location_id && loc(e.location_id) ? ' · ' + esc(loc(e.location_id).name) : ''}</span></div>`;
-		}).join('');
-
-		return `
-			<div class="grab"></div>
-			<h2>${esc(p.name)}</h2>
-			<div class="sheet-head">
-				${thumb(p, 240, 'lg')}
-				<div class="action-grid">
-					<button class="btn" data-act="p-open" data-id="${p.id}" ${amount - opened > 0 ? '' : 'disabled'}>${icon('open')}Open</button>
-					<button class="btn ${inList ? 'primary' : ''}" data-act="p-shop" data-id="${p.id}">${icon(inList ? 'check' : 'cart')}${inList ? 'On list' : 'Shop'}</button>
-					${LINKS || window.BasilMockApi ? `<button class="btn" data-act="p-code" data-id="${p.id}">${icon('qr')}Code</button>` : ''}
-					<button class="btn" data-act="p-spoil" data-id="${p.id}" ${amount > 0 ? '' : 'disabled'}>${icon('trash')}Spoiled</button>
-				</div>
-			</div>
-			${batchHtml ? `<div class="batches">${batchHtml}</div>` : ''}
-			${batches.length > 8 ? `<div class="faint" style="margin:6px 4px">+${batches.length - 8} more batches</div>` : ''}
-			<div class="stepper">
-				<div class="what">
-					<div class="big">${esc(amountText(amount, p.qu_id_stock)) || nf.format(amount)}</div>
-					<div class="muted">${esc(location)}${details.last_price ? ` · last ${esc(new Intl.NumberFormat(C.locale, { style: 'currency', currency: C.currency || 'USD' }).format(details.last_price))}` : ''}</div>
-				</div>
-				<button class="round" data-act="p-consume" data-id="${p.id}" title="Consume 1" ${amount > 0 ? '' : 'disabled'}>${icon('minus')}</button>
-				<button class="round" data-act="p-add" data-id="${p.id}" title="Add 1">${icon('plus')}</button>
-			</div>
-			${LINKS ? `<div class="action-grid" style="margin-top:14px">
-				<a class="btn" href="${U('/product/' + p.id + (STANDALONE || PROXIED ? '' : '?returnto=' + encodeURIComponent('/basil')))}">${icon('pencil')}Edit product</a>
-				<a class="btn" href="${U('/stockentries?product=' + p.id)}">${icon('journal')}Stock entries</a>
-			</div>` : ''}`;
-	}
-
-	async function stockAction(kind, id)
-	{
-		const p = S.data.productsById.get(String(id));
-		const paths = { 'p-add': 'add', 'p-consume': 'consume', 'p-open': 'open', 'p-spoil': 'consume' };
-		const body = { amount: 1 };
-		if (kind === 'p-spoil') body.spoiled = true;
-		if (kind === 'p-add' && p && p.default_best_before_days > 0)
-		{
-			body.best_before_date = iso(addDays(today(), parseInt(p.default_best_before_days, 10)));
-		}
-		try
-		{
-			const log = await post(`/stock/products/${id}/${paths[kind]}`, body);
-			const tid = Array.isArray(log) && log.length ? log[0].transaction_id : null;
-			const verb = { 'p-add': 'Added 1', 'p-consume': 'Used 1', 'p-open': 'Opened 1', 'p-spoil': 'Marked 1 spoiled' }[kind];
-			toast(`${verb} · ${p ? p.name : ''}`, tid ? { action: 'Undo', onAction: () => undoTransaction(tid, id) } : {});
-			await loadStock();
-			renderView();
-			reopenProductIfOpen(id);
-		}
-		catch (e)
-		{
-			toast(e.message, { error: true });
-		}
-	}
-
-	async function undoTransaction(tid, productId)
-	{
-		try
-		{
-			await post(`/stock/transactions/${tid}/undo`);
-			toast('Undone');
-			await loadStock();
-			renderView();
-			if (productId) reopenProductIfOpen(productId);
-		}
-		catch (e)
-		{
-			toast(e.message, { error: true });
-		}
-	}
-
-	function reopenProductIfOpen(id)
-	{
-		const sheet = $('.sheet.open');
-		if (sheet && sheet.dataset.product == id)
-		{
-			Promise.all([get(`/stock/products/${id}`), get(`/stock/products/${id}/entries`)]).then(([d, e]) =>
-			{
-				if (sheet.isConnected) sheet.innerHTML = productSheetHtml(S.data.productsById.get(String(id)), d, e);
-			});
-		}
-	}
-
-	function showCode(id)
-	{
-		const p = S.data.productsById.get(String(id));
-		const src = window.BasilMockApi
-			? 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 21 21" shape-rendering="crispEdges"><rect width="21" height="21" fill="#fff"/>${Array.from({ length: 160 }, (_, i) => (hue(p.name + i) % 2 ? `<rect x="${i % 13 + 4}" y="${Math.floor(i / 13) + 4}" width="1" height="1"/>` : '')).join('')}<path d="M1 1h7v7H1zM13 1h7v7h-7zM1 13h7v7H1z" fill="none" stroke="#000"/></svg>`)
-			: U(`/product/${id}/grocycode?size=200`);
-		openSheet(`
-			<div class="grab"></div>
-			<h2>${esc(p.name)}</h2>
-			<div style="display:grid;place-items:center;gap:12px">
-				<img src="${src}" alt="Grocycode" style="width:220px;height:220px;background:#fff;border-radius:16px;padding:10px;image-rendering:pixelated">
-				<code class="muted">grcy:p:${p.id}</code>
-			</div>`);
-	}
-
-	// ---------------------------------------------------------------- Shop view
-
-	function renderShop(v)
-	{
-		const d = S.data;
-		const items = d.shopping.filter((i) => i.shopping_list_id == S.ui.listId);
-		const open = items.filter((i) => i.done != 1);
-		const done = items.filter((i) => i.done == 1);
-
-		const groups = new Map();
-		for (const it of open.concat(done))
-		{
-			const p = it.product_id ? d.productsById.get(String(it.product_id)) : null;
-			const g = p && grp(p.product_group_id);
-			const key = g ? g.name : (p ? 'Other' : 'Notes');
-			if (!groups.has(key)) groups.set(key, []);
-			groups.get(key).push(it);
-		}
-		const sortedGroups = [...groups.entries()].sort((a, b) => a[0] === 'Notes' ? 1 : b[0] === 'Notes' ? -1 : a[0].localeCompare(b[0]));
-
-		const listPicker = d.lists.length > 1
-			? `<select class="chip" data-act-change="list" aria-label="Shopping list">${d.lists.map((l) => `<option value="${l.id}" ${l.id == S.ui.listId ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select>`
-			: '';
-
-		const lowRows = d.missing.map((m) => ({ m, p: d.productsById.get(String(m.id)) })).filter((x) => x.p);
-		const dueRows = productRows().filter((r) => r.due && r.due.level !== 'ok').sort((a, b) => a.due.days - b.due.days);
-		const listed = new Set(open.map((i) => String(i.product_id)));
-
-		v.innerHTML = `
-			${topbar('Shop')}
-			<div class="list-head">
-				${icon('cart')}<h2>${esc((d.lists.find((l) => l.id == S.ui.listId) || {}).name || 'Shopping list')}</h2>
-				<span class="count-pill">${open.length}</span>
-				${listPicker}
-			</div>
-			<div class="scroller" style="margin-bottom:6px">
-				<button class="chip" data-act="shop-add">${icon('plus')}Add item</button>
-				<button class="chip" data-act="shop-low" ${lowRows.length ? '' : 'disabled'}>${icon('listPlus')}Add low stock</button>
-				<button class="chip" data-act="shop-clear" ${done.length ? '' : 'disabled'}>${icon('checks')}Clear done</button>
-				${LINKS ? `<a class="chip" href="${U('/shoppinglist?list=' + S.ui.listId)}">${icon('external')}Open in Grocy</a>` : ''}
-			</div>
-			${items.length ? sortedGroups.map(([name, its]) => `
-				<div class="section-label">${esc(name)}</div>
-				<div class="grid">${its.map(shopItem).join('')}</div>`).join('') : `<div class="empty">${icon('cart')}<div>The list is empty</div></div>`}
-
-			<button class="collapsible-head" data-act="toggle-low">${icon('alert')}Low stock <span class="count-pill">${lowRows.length}</span><span class="act">${S.ui.lowOpen ? 'Collapse' : 'Expand'} ${icon(S.ui.lowOpen ? 'chevU' : 'chevD')}</span></button>
-			${S.ui.lowOpen ? `<div class="grid">${lowRows.map(({ m, p }) => `
-				<div class="card shop-item">
-					${thumb(p, 104, 'sm')}
-					<div class="body"><div class="title">${esc(p.name)}</div><div class="meta">${nf.format(Math.max(m.amount_missing, 0))} missing · ${m.is_partly_in_stock == 1 ? 'some in stock' : 'none in stock'}</div></div>
-					${listed.has(String(p.id)) ? `<span class="tag green">On list</span>` : `<button class="btn" data-act="shop-add-product" data-id="${p.id}" data-amount="${Math.max(1, Math.ceil(m.amount_missing))}">${icon('plus')}Add</button>`}
-				</div>`).join('') || '<div class="faint" style="padding:0 6px">Nothing is below its minimum stock.</div>'}</div>` : ''}
-
-			<button class="collapsible-head" data-act="toggle-due">${icon('clock')}Expiring soon <span class="count-pill">${dueRows.length}</span><span class="act">${S.ui.dueOpen ? 'Collapse' : 'Expand'} ${icon(S.ui.dueOpen ? 'chevU' : 'chevD')}</span></button>
-			${S.ui.dueOpen ? `<div class="grid">${dueRows.map((r) => `
-				<div class="card shop-item">
-					${thumb(r.p, 104, 'sm')}
-					<div class="body"><div class="title">${esc(r.p.name)}</div><div class="meta">${esc(r.due.label)} · ${esc(amountText(r.amount, r.p.qu_id_stock))}</div></div>
-					${listed.has(String(r.p.id)) ? `<span class="tag green">On list</span>` : `<button class="btn" data-act="shop-add-product" data-id="${r.p.id}" data-amount="1">${icon('plus')}Add</button>`}
-				</div>`).join('') || '<div class="faint" style="padding:0 6px">Nothing is due soon.</div>'}</div>` : ''}`;
-	}
-
-	function shopItem(it)
-	{
-		const p = it.product_id ? S.data.productsById.get(String(it.product_id)) : null;
-		const s = p ? S.data.stockById.get(String(p.id)) : null;
-		const inStock = s ? parseFloat(s.amount) || 0 : 0;
-		const meta = p
-			? [amountText(it.amount, it.qu_id || p.qu_id_purchase), `In stock: ${nf.format(inStock)}`, (loc(p.location_id) || {}).name].filter(Boolean).join(' • ')
-			: '';
-		const title = p ? p.name : (it.note || 'Note');
-		return `
-			<div class="card shop-item ${it.done == 1 ? 'done' : ''}">
-				<button class="check ${it.done == 1 ? 'on' : ''}" data-act="shop-done" data-id="${it.id}" aria-label="Done">${icon('check')}</button>
-				${p ? thumb(p, 104, 'sm') : ''}
-				<div class="body">
-					<div class="title">${esc(title)}</div>
-					<div class="meta">${esc(meta)}${p && it.note ? ` · <i>${esc(it.note)}</i>` : ''}</div>
-				</div>
-				<button class="icon-btn" data-act="shop-del" data-id="${it.id}" title="Remove">${icon('trash')}</button>
-			</div>`;
-	}
-
-	async function shopToggleDone(id)
-	{
-		const it = S.data.shopping.find((i) => i.id == id);
-		if (!it) return;
-		it.done = it.done == 1 ? 0 : 1;
-		renderView();
-		renderNav();
-		try
-		{
-			await put(`/objects/shopping_list/${id}`, { done: it.done });
-		}
-		catch (e)
-		{
-			it.done = it.done == 1 ? 0 : 1;
-			renderView();
-			toast(e.message, { error: true });
-		}
-	}
-
-	async function shopDelete(id)
-	{
-		const idx = S.data.shopping.findIndex((i) => i.id == id);
-		if (idx < 0) return;
-		const [it] = S.data.shopping.splice(idx, 1);
-		renderView();
-		renderNav();
-		try
-		{
-			await del(`/objects/shopping_list/${id}`);
-			const restore = Object.assign({}, it);
-			delete restore.id;
-			delete restore.row_created_timestamp;
-			delete restore.userfields;
-			toast('Removed from list', { action: 'Undo', onAction: async () => { await post('/objects/shopping_list', restore); await loadShop(); renderView(); renderNav(); } });
-		}
-		catch (e)
-		{
-			S.data.shopping.splice(idx, 0, it);
-			renderView();
-			toast(e.message, { error: true });
-		}
-	}
-
-	async function shopAddProduct(productId, amount)
-	{
-		try
-		{
-			await post('/stock/shoppinglist/add-product', { product_id: parseInt(productId, 10), list_id: parseInt(S.ui.listId, 10), product_amount: parseFloat(amount) || 1 });
-			const p = S.data.productsById.get(String(productId));
-			toast(`Added ${p ? p.name : 'item'} to the list`);
-			await loadShop();
-			renderView();
-			renderNav();
-			reopenProductIfOpen(productId);
-		}
-		catch (e)
-		{
-			toast(e.message, { error: true });
-		}
-	}
-
-	async function shopBulk(kind)
-	{
-		try
-		{
-			if (kind === 'low') await post('/stock/shoppinglist/add-missing-products', { list_id: parseInt(S.ui.listId, 10) });
-			else await post('/stock/shoppinglist/clear', { list_id: parseInt(S.ui.listId, 10), done_only: true });
-			toast(kind === 'low' ? 'Added everything below minimum stock' : 'Cleared done items');
-			await loadShop();
-			renderView();
-			renderNav();
-		}
-		catch (e)
-		{
-			toast(e.message, { error: true });
-		}
-	}
-
-	function openAddItem()
-	{
-		const sheet = openSheet(`
-			<div class="grab"></div>
-			<h2>Add to list</h2>
-			<div class="field">
-				<label for="add-q">Product or note</label>
-				<input id="add-q" autocomplete="off" placeholder="Start typing…">
-			</div>
-			<div class="suggest" id="add-suggest"></div>
-			<div class="field">
-				<label for="add-amount">Amount</label>
-				<input id="add-amount" type="number" min="0" step="any" value="1" inputmode="decimal">
-			</div>
-			<button class="btn primary block" data-act="add-note">${icon('plus')}Add as a note</button>`);
-		const q = $('#add-q', sheet);
-		const draw = () =>
-		{
-			const term = q.value.trim().toLowerCase();
-			const hits = term ? S.data.products.filter((p) => p.name.toLowerCase().includes(term)).slice(0, 8) : [];
-			$('#add-suggest', sheet).innerHTML = hits.map((p, i) =>
-			{
-				const s = S.data.stockById.get(String(p.id));
-				return `<button class="${i === 0 ? 'sel' : ''}" data-act="add-pick" data-id="${p.id}">${thumb(p, 104, 'sm')}<div><b>${esc(p.name)}</b><div class="muted">In stock: ${nf.format(s ? s.amount : 0)}</div></div></button>`;
-			}).join('');
-			$('[data-act="add-note"]', sheet).innerHTML = `${icon('plus')}${term && !hits.length ? `Add “${esc(q.value.trim())}” as a note` : 'Add as a note'}`;
-		};
-		q.addEventListener('input', draw);
-		q.addEventListener('keydown', (e) =>
-		{
-			if (e.key !== 'Enter') return;
-			const first = $('[data-act="add-pick"]', sheet);
-			if (first) first.click();
-			else $('[data-act="add-note"]', sheet).click();
-		});
-		setTimeout(() => q.focus(), 50);
-	}
-
-	// ---------------------------------------------------------------- Plan view
-
-	function renderPlan(v)
-	{
-		const { start, end } = weekRange(S.ui.weekOffset);
-		const t = today();
-		const d = S.data;
-		const recipe = (id) => d.recipes.find((r) => r.id == id);
-		const label = S.ui.weekOffset === 0 ? 'This week' : S.ui.weekOffset === 1 ? 'Next week' : S.ui.weekOffset === -1 ? 'Last week' : `Week of ${fmtDay(start)}`;
-
-		const cookable = d.fulfillment
-			.filter((f) => f.need_fulfilled == 1 && recipe(f.recipe_id))
-			.sort((a, b) => (b.due_score || 0) - (a.due_score || 0))
-			.slice(0, 6);
-
-		const days = Array.from({ length: 7 }, (_, i) => addDays(start, i));
-		const sectionOf = (id) => d.sections.find((s) => s.id == id);
-		const sections = [{ id: -1, name: '', time_info: '' }].concat(d.sections.filter((s) => s.id != -1));
-
-		const dayHtml = days.map((day) =>
-		{
-			const key = iso(day);
-			const entries = d.mealplan.filter((m) => m.day.slice(0, 10) === key);
-			const diff = Math.round((day - t) / 86400000);
-			const name = diff === 0 ? 'Today' : diff === 1 ? 'Tomorrow' : diff === -1 ? 'Yesterday' : day.toLocaleDateString(C.locale, { weekday: 'long' });
-			const sub = diff >= -1 && diff <= 1 ? day.toLocaleDateString(C.locale, { weekday: 'short', month: 'short', day: 'numeric' }) : fmtDay(day);
-			let body = '';
-			for (const sec of sections)
-			{
-				const es = entries.filter((m) => (m.section_id == null ? -1 : m.section_id) == sec.id);
-				if (!es.length) continue;
-				const s = sectionOf(sec.id);
-				if (s && (s.name || s.time_info)) body += `<div class="section-time">${esc([s.name, s.time_info].filter(Boolean).join(' · '))}</div>`;
-				body += es.map((m) => mealCard(m, recipe(m.recipe_id))).join('');
-			}
-			return `
-				<div class="daycol ${diff === 0 ? 'today' : ''}">
-					<div class="day ${entries.length ? '' : 'empty-day'} ${diff === 0 ? 'today' : ''}"><b>${esc(name)}</b><span>${esc(sub)}${entries.length ? '' : ' · Nothing planned'}</span></div>
-					<div class="stack">${body}</div>
-				</div>`;
-		}).join('');
-
-		v.innerHTML = `
-			${topbar('Plan', LINKS ? `<a class="icon-btn" href="${U('/mealplan')}" title="Edit the meal plan in Grocy">${icon('pencil')}</a>` : '')}
-			<div class="week-nav">
-				<button class="icon-btn" data-act="week" data-id="-1" title="Previous week">${icon('chevL')}</button>
-				<div class="label"><b>${esc(label)}</b><span>${esc(fmtDay(start))} – ${esc(fmtDay(end))}</span></div>
-				<button class="icon-btn" data-act="week" data-id="1" title="Next week">${icon('chevR')}</button>
-			</div>
-			<div class="card warn" style="display:flex;align-items:center;gap:14px;margin-bottom:6px">
-				${icon('sparkle')}
-				<div style="flex:1"><b style="font-size:17px">What can I make?</b><div class="muted">${cookable.length ? `${cookable.length} recipe${cookable.length === 1 ? '' : 's'} you can cook from stock, most urgent first` : 'No recipe is fully in stock right now'}</div></div>
-				${cookable.length ? `<button class="btn" data-act="make">${S.ui.makeOpen ? 'Hide' : 'Show'}</button>` : ''}
-			</div>
-			${S.ui.makeOpen ? `<div class="grid" style="margin:10px 0">${cookable.map((f) =>
-			{
-				const r = recipe(f.recipe_id);
-				const inner = `${recipeThumb(r, 'sm')}<div><div class="title">${esc(r.name)}</div><div class="muted">${f.due_score > 0 ? 'Uses things due soon' : 'All ingredients in stock'}</div></div>`;
-				return LINKS
-					? `<a class="card meal clickable" style="text-decoration:none" href="${U('/recipes?recipe=' + r.id)}">${inner}</a>`
-					: `<div class="card meal">${inner}</div>`;
-			}).join('')}</div>` : ''}
-			<div class="week-grid">${dayHtml}</div>`;
-	}
-
-	function mealCard(m, r)
-	{
-		let title, sub = '', th;
-		if (m.type === 'recipe' && r)
-		{
-			title = r.name;
-			sub = `${m.recipe_servings || 1} serving${m.recipe_servings == 1 ? '' : 's'}`;
-			th = recipeThumb(r, 'sm');
-		}
-		else if (m.type === 'product')
-		{
-			const p = S.data.productsById.get(String(m.product_id));
-			title = p ? p.name : 'Product';
-			sub = p ? amountText(m.product_amount, m.product_qu_id || p.qu_id_stock) : '';
-			th = thumb(p, 104, 'sm');
-		}
-		else
-		{
-			title = m.note || 'Note';
-			th = `<div class="thumb sm">${icon('pencil')}</div>`;
-		}
-		return `
-			<div class="card meal ${m.done == 1 ? 'done' : ''}">
-				${th}
-				<div style="flex:1;min-width:0">
-					<div class="title">${esc(title)}</div>
-					<div class="muted" style="display:flex;gap:6px;align-items:center">${esc(sub)} ${m.done == 1 ? '<span class="tag">Done</span>' : ''}</div>
-				</div>
-				<button class="check ${m.done == 1 ? 'on' : ''}" data-act="meal-done" data-id="${m.id}" aria-label="Done">${icon('check')}</button>
-			</div>`;
-	}
-
-	async function mealToggle(id)
-	{
-		const m = S.data.mealplan.find((x) => x.id == id);
-		if (!m) return;
-		m.done = m.done == 1 ? 0 : 1;
-		renderView();
-		try
-		{
-			await put(`/objects/meal_plan/${id}`, { done: m.done });
-		}
-		catch (e)
-		{
-			m.done = m.done == 1 ? 0 : 1;
-			renderView();
-			toast(e.message, { error: true });
-		}
-	}
-
-	// ---------------------------------------------------------------- camera scanning
-	// Reads barcodes from the camera the way the Android app's camera does: 2-D codes count
-	// at once, 1-D codes once two frames in a row agree (to rule out a misread), and the same
-	// code counts again only after a short wait. The browser's own BarcodeDetector reads them
-	// where there is one (Chrome on Android); elsewhere zxing-wasm, shipped with Basil in
-	// assets/, does, loaded the first time the camera opens.
-
-	const CAM_FORMATS = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'code_93', 'itf', 'qr_code', 'data_matrix'];
-	const CAM_2D = ['qr_code', 'data_matrix'];
-	const ZXING = ASSETS + 'zxing-3.1.9/';
-	const ZXING_FORMATS = ['EAN13', 'EAN8', 'UPCA', 'UPCE', 'Code128', 'Code39', 'Code93', 'ITF', 'QRCode', 'DataMatrix'];
-	// From when the last scan finished: several of one product can be scanned in a row
-	const SAME_CODE_REPEAT_MS = 2000;
-	const POPUP_TIMEOUT_MS = 30000;
-	// Set while the Scan tab's camera is on, so it comes back on with the tab
-	const CAM_PREF = 'basil.camera';
-	let liveCam = null;
-	let popupCam = null;
-	let detectorPromise = null;
-
-	// Why the camera can't scan in this browser at all, or '' if it can
-	function cameraUnavailable()
-	{
-		if (!window.isSecureContext) return 'Scanning with the camera needs Basil opened over https.';
-		if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return 'This browser can’t use a camera.';
-		if (!('BarcodeDetector' in window) && typeof WebAssembly !== 'object') return 'This browser can’t read barcodes from a camera.';
-		return '';
-	}
-
-	function getDetector()
-	{
-		if (!detectorPromise)
-		{
-			detectorPromise = (async () =>
-			{
-				if ('BarcodeDetector' in window)
-				{
-					const supported = await window.BarcodeDetector.getSupportedFormats().catch(() => []);
-					const formats = CAM_FORMATS.filter((f) => supported.includes(f));
-					if (formats.length) return new window.BarcodeDetector({ formats });
-				}
-				return zxingDetector();
-			})();
-			detectorPromise.catch(() => { detectorPromise = null; });
-		}
-		return detectorPromise;
-	}
-
-	function loadScript(src)
-	{
-		return new Promise((resolve, reject) =>
-		{
-			const el = document.createElement('script');
-			el.src = src;
-			el.onload = resolve;
-			el.onerror = () => reject(new Error('Basil’s barcode reader couldn’t load.'));
-			document.head.append(el);
-		});
-	}
-
-	// zxing-wasm behind the same detect(video) as BarcodeDetector
-	async function zxingDetector()
-	{
-		if (!window.ZXingWASM) await loadScript(ZXING + 'zxing-reader.js');
-		const Z = window.ZXingWASM;
-		// Basil's own copy of the WebAssembly, not the library's default CDN
-		await Z.prepareZXingModule({
-			overrides: { locateFile: (path, prefix) => (path.endsWith('.wasm') ? ZXING + path : prefix + path) },
-			fireImmediately: true
-		});
-		const canvas = document.createElement('canvas');
-		const ctx = canvas.getContext('2d', { willReadFrequently: true });
-		return {
-			async detect(video)
-			{
-				// Frames past 1280 pixels wide only slow the reader down
-				const scale = Math.min(1, 1280 / video.videoWidth);
-				const w = Math.round(video.videoWidth * scale), h = Math.round(video.videoHeight * scale);
-				if (canvas.width !== w || canvas.height !== h)
-				{
-					canvas.width = w;
-					canvas.height = h;
-				}
-				ctx.drawImage(video, 0, 0, w, h);
-				const results = await Z.readBarcodes(ctx.getImageData(0, 0, w, h), { formats: ZXING_FORMATS, maxNumberOfSymbols: 4 });
-				return results.filter((r) => r.isValid && r.text).map((r) =>
-				{
-					const pts = r.position ? [r.position.topLeft, r.position.topRight, r.position.bottomRight, r.position.bottomLeft] : [];
-					const xs = pts.map((pt) => pt.x / scale), ys = pts.map((pt) => pt.y / scale);
-					return {
-						rawValue: r.text,
-						format: /QRCode/.test(r.format) ? 'qr_code' : /DataMatrix/.test(r.format) ? 'data_matrix' : r.format,
-						boundingBox: pts.length ? { x: Math.min(...xs), y: Math.min(...ys), width: Math.max(...xs) - Math.min(...xs), height: Math.max(...ys) - Math.min(...ys) } : null
-					};
-				});
-			}
-		};
-	}
-
-	function cameraErrorText(e)
-	{
-		const name = e && e.name;
-		if (name === 'NotAllowedError' || name === 'SecurityError') return 'Camera access is blocked. Allow the camera for this site in the browser’s settings, then try again.';
-		if (name === 'NotFoundError' || name === 'OverconstrainedError') return 'No camera was found.';
-		if (name === 'NotReadableError' || name === 'AbortError') return 'The camera is busy in another app.';
-		return (e && e.message) || 'The camera couldn’t start.';
-	}
-
-	// The code nearest the middle of the picture, when there are several
-	function middleCode(codes, video)
-	{
-		const cx = video.videoWidth / 2, cy = video.videoHeight / 2;
-		const dist = (c) => (c.boundingBox ? Math.hypot(c.boundingBox.x + c.boundingBox.width / 2 - cx, c.boundingBox.y + c.boundingBox.height / 2 - cy) : 0);
-		return codes.reduce((a, b) => (dist(b) < dist(a) ? b : a));
-	}
-
-	// Starts a camera in a new element (cam.el). onCode gets each code read; while the
-	// promise it returns is pending, nothing more is delivered. opts.onStop(why) runs once
-	// when it stops: 'user' (its X), 'timeout', { error }, or the reason given to cam.stop().
-	function startCamera(onCode, opts)
-	{
-		opts = opts || {};
-		const el = document.createElement('div');
-		el.className = 'cam';
-		el.innerHTML = `
-			<video playsinline muted autoplay></video>
-			<div class="cam-frame"></div>
-			<button class="cam-btn cam-close" type="button" title="Stop camera" aria-label="Stop camera">${icon('x')}</button>
-			<button class="cam-btn cam-torch" type="button" title="Light" aria-label="Light" hidden>${icon('zap')}</button>
-			<div class="cam-msg" hidden></div>`;
-		const video = el.querySelector('video');
-		const cam = { el, video, stream: null, stopped: false, busy: false };
-		let detector = null, track = null, torch = false, timer = 0, timeout = 0;
-		let lastCandidate = null, lastDelivered = null, lastAt = 0;
-
-		const release = () =>
-		{
-			clearTimeout(timer);
-			clearTimeout(timeout);
-			if (cam.stream) cam.stream.getTracks().forEach((t) => t.stop());
-			video.srcObject = null;
-		};
-		cam.stop = (why) =>
-		{
-			if (cam.stopped) return;
-			cam.stopped = true;
-			release();
-			if (opts.onStop) opts.onStop(why);
-		};
-		const fail = (e) =>
-		{
-			if (cam.stopped) return;
-			const error = cameraErrorText(e);
-			const msg = el.querySelector('.cam-msg');
-			msg.textContent = error;
-			msg.hidden = false;
-			cam.stop({ error });
-		};
-
-		const deliver = (value) =>
-		{
-			cam.busy = true;
-			el.classList.add('hit');
-			setTimeout(() => el.classList.remove('hit'), 400);
-			Promise.resolve()
-				.then(() => onCode(value))
-				.catch(() => {})
-				.finally(() => { cam.busy = false; lastAt = Date.now(); });
-		};
-
-		const tick = async () =>
-		{
-			if (cam.stopped) return;
-			try
-			{
-				if (video.readyState >= 2 && video.videoWidth)
-				{
-					const codes = (await detector.detect(video)).filter((c) => c.rawValue);
-					const now = Date.now();
-					if (cam.stopped) return;
-					if (cam.busy)
-					{
-						// The repeat wait starts once the last scan is done
-						if (lastDelivered) lastAt = now;
-					}
-					else if (!codes.length) lastCandidate = null;
-					else
-					{
-						const best = middleCode(codes, video);
-						const value = best.rawValue;
-						const confirmed = CAM_2D.includes(best.format) || value === lastCandidate;
-						lastCandidate = value;
-						const tooSoon = value === lastDelivered && now - lastAt < SAME_CODE_REPEAT_MS;
-						if (confirmed && !tooSoon)
-						{
-							lastDelivered = value;
-							lastAt = now;
-							deliver(value);
-						}
-					}
-				}
-			}
-			catch (e)
-			{
-				// A frame that couldn't be read; the next one may be fine
-			}
-			if (!cam.stopped) timer = setTimeout(tick, 80);
-		};
-
-		el.querySelector('.cam-close').addEventListener('click', () => cam.stop('user'));
-		el.querySelector('.cam-torch').addEventListener('click', (e) =>
-		{
-			torch = !torch;
-			e.currentTarget.classList.toggle('on', torch);
-			track.applyConstraints({ advanced: [{ torch }] }).catch(() => {});
-		});
-		video.addEventListener('playing', () => el.classList.add('live'));
-		if (opts.timeout) timeout = setTimeout(() => cam.stop('timeout'), opts.timeout);
-
-		(async () =>
-		{
-			try
-			{
-				detector = await getDetector();
-				const stream = await navigator.mediaDevices.getUserMedia({
-					audio: false,
-					// 1-D barcodes need more pixels than a camera's smallest size
-					video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }
-				});
-				if (cam.stopped)
-				{
-					stream.getTracks().forEach((t) => t.stop());
-					return;
-				}
-				cam.stream = stream;
-				track = stream.getVideoTracks()[0];
-				const caps = track.getCapabilities ? track.getCapabilities() : {};
-				if (caps.focusMode && caps.focusMode.includes('continuous'))
-				{
-					track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
-				}
-				if (caps.torch) el.querySelector('.cam-torch').hidden = false;
-				track.addEventListener('ended', () => fail(new Error('The camera stopped.')));
-				video.srcObject = stream;
-				video.play().catch(() => {});
-				tick();
-			}
-			catch (e)
-			{
-				fail(e);
-			}
-		})();
-		return cam;
-	}
-
-	// The Scan tab's camera: reads continuously, each code booked like a typed one
-	function startLiveCam()
-	{
-		if (liveCam || cameraUnavailable()) return;
-		S.ui.camError = '';
-		localStorage.setItem(CAM_PREF, '1');
-		const cam = startCamera((code) => doScan(code), {
-			onStop: (why) =>
-			{
-				if (liveCam === cam) liveCam = null;
-				if (why === 'user') localStorage.removeItem(CAM_PREF);
-				if (why && why.error)
-				{
-					localStorage.removeItem(CAM_PREF);
-					S.ui.camError = why.error;
-				}
-				cam.el.remove();
-				updateScanHero();
-			}
-		});
-		liveCam = cam;
-		updateScanHero();
-	}
-
-	function placeLiveCam()
-	{
-		const slot = $('#cam-slot');
-		if (!liveCam || !slot) return;
-		slot.replaceWith(liveCam.el);
-		// Taking the video out of the page paused it
-		liveCam.video.play().catch(() => {});
-	}
-
-	// Turns the Scan tab's camera back on if it was on when the tab was left
-	function resumeLiveCam()
-	{
-		if (S.route === 'scan' && !liveCam && document.visibilityState === 'visible' && localStorage.getItem(CAM_PREF) && !cameraUnavailable())
-		{
-			startLiveCam();
-		}
-	}
-
-	// A pop-up camera that reads one code, for the stock search
-	function openCameraSheet(onCode)
-	{
-		const sheet = openSheet(`
-			<div class="grab"></div>
-			<h2>Scan a barcode</h2>
-			<div id="cam-slot"></div>
-			<p class="muted" style="text-align:center;margin:12px 0 4px">Point the camera at a product’s barcode or Grocycode</p>`);
-		const cam = startCamera((code) =>
-		{
-			if (navigator.vibrate) navigator.vibrate(30);
-			closeSheet();
-			return onCode(code);
-		}, {
-			timeout: POPUP_TIMEOUT_MS,
-			onStop: (why) =>
-			{
-				if (popupCam === cam) popupCam = null;
-				if (why === 'user' || why === 'timeout') closeSheet();
-			}
-		});
-		popupCam = cam;
-		const slot = sheet.querySelector('#cam-slot');
-		if (slot) slot.replaceWith(cam.el);
-	}
-
-	// Opens the product with this barcode or Grocycode
-	async function findByBarcode(code)
-	{
-		code = code.trim();
-		if (!code) return;
-		try
-		{
-			const r = (await productByBarcode(code)).info;
-			openProduct(r.product.id);
-		}
-		catch (e)
-		{
-			toast(/not.*found|no product/i.test(e.message) ? `No product has the barcode ${code}` : e.message, { error: true });
-		}
-	}
-
-	// ---------------------------------------------------------------- Scan view
-
-	const SCAN_MODES = [
-		{ id: 'purchase', label: 'Purchase', icon: 'plus', path: 'add', verb: 'Added' },
-		{ id: 'consume', label: 'Consume', icon: 'minus', path: 'consume', verb: 'Used' },
-		{ id: 'open', label: 'Open', icon: 'open', path: 'open', verb: 'Opened' }
-	];
-
-	function renderScan(v)
-	{
-		const mode = SCAN_MODES.find((m) => m.id === S.ui.scanMode);
-		v.innerHTML = `
-			${topbar('Scan')}
-			<div class="mode-switch" role="tablist">
-				${SCAN_MODES.map((m) => `<button class="${m.id === S.ui.scanMode ? 'on' : ''}" data-act="scan-mode" data-id="${m.id}" role="tab">${icon(m.icon)}${m.label}</button>`).join('')}
-			</div>
-			<div id="scan-hero">${scanHeroHtml(mode)}</div>
-			<label class="search" style="margin-bottom:18px">
-				${icon('qr')}
-				<input id="scan-input" placeholder="Barcode…" autocomplete="off" inputmode="numeric">
-			</label>
-			<div class="stack" id="scan-log">${S.ui.scans.map(scanResult).join('')}</div>`;
-		placeLiveCam();
-		// On a phone, focusing the field would pop the keyboard up over the camera
-		if (matchMedia('(pointer: fine)').matches) setTimeout(() => { const i = $('#scan-input'); if (i) i.focus(); }, 30);
-	}
-
-	function scanHeroHtml(mode)
-	{
-		if (liveCam) return '<div id="cam-slot"></div>';
-		const why = cameraUnavailable();
-		const verb = mode.label.toLowerCase();
-		if (why)
-		{
-			return `
-				<div class="scan-hero">
-					${icon('scan')}
-					<b>Ready to ${verb}</b>
-					Scan with a USB or Bluetooth scanner, or type a barcode or Grocycode and press Enter.
-					<small class="scan-note">${esc(why)}</small>
-				</div>`;
-		}
-		return `
-			<button class="scan-hero tap" type="button" data-act="cam-start">
-				${icon('camera')}
-				<b>Tap to scan</b>
-				Point the camera at barcodes to ${verb} them. A USB or Bluetooth scanner works too, or type a code below.
-				${S.ui.camError ? `<small class="scan-note err">${esc(S.ui.camError)}</small>` : ''}
-			</button>`;
-	}
-
-	function updateScanHero()
-	{
-		const host = $('#scan-hero');
-		if (!host) return;
-		host.innerHTML = scanHeroHtml(SCAN_MODES.find((m) => m.id === S.ui.scanMode));
-		placeLiveCam();
-	}
-
-	function scanResult(r)
-	{
-		if (r.error)
-		{
-			return `
-				<div class="card result err">
-					<div class="thumb">${icon('alert')}</div>
-					<div class="body">
-						<div class="kicker">${esc(r.code)}</div>
-						<div class="title">${esc(r.error)}</div>
-						${r.unknown && LINKS ? `<a class="muted" href="${U('/purchase?barcode=' + encodeURIComponent(r.code))}">Create it in Grocy →</a>` : r.unknown ? '<span class="muted">Add this barcode to a product in Grocy</span>' : ''}
-					</div>
-				</div>`;
-		}
-		const p = r.product;
-		return `
-			<div class="card result ok">
-				${thumb(p)}
-				<div class="body">
-					<div class="kicker">${esc(r.verb)} 1 · ${esc(r.time)}</div>
-					<div class="title">${esc(p.name)}</div>
-					<div class="muted">Now ${esc(amountText(r.stock, p.qu_id_stock))} in stock</div>
-				</div>
-				${r.tid && !r.undone ? `<button class="btn" data-act="scan-undo" data-id="${esc(r.tid)}">${icon('undo')}Undo</button>` : r.undone ? '<span class="tag">Undone</span>' : ''}
-			</div>`;
-	}
-
-	// Looks a barcode up. A UPC-A code reads as 12 digits but is often stored as its 13-digit
-	// EAN form (a leading 0), or the other way round, so the other form is tried too.
-	async function productByBarcode(code)
-	{
-		const at = (c) => get(`/stock/products/by-barcode/${encodeURIComponent(c)}`).then((r) => ({ code: c, info: r }));
-		try
-		{
-			return await at(code);
-		}
-		catch (e)
-		{
-			const other = /^\d{12}$/.test(code) ? '0' + code : /^0\d{12}$/.test(code) ? code.slice(1) : null;
-			if (!other || !/not.*found|no product/i.test(e.message)) throw e;
-			return at(other).catch(() => { throw e; });
-		}
-	}
-
-	async function doScan(code)
-	{
-		code = code.trim();
-		if (!code) return;
-		const mode = SCAN_MODES.find((m) => m.id === S.ui.scanMode);
-		const entry = { code, time: new Date().toLocaleTimeString(C.locale, { hour: '2-digit', minute: '2-digit' }), verb: mode.verb };
-		try
-		{
-			const found = await productByBarcode(code);
-			const before = found.info;
-			code = found.code;
-			const body = { amount: 1 };
-			const p = before.product;
-			if (mode.id === 'purchase' && p.default_best_before_days > 0)
-			{
-				body.best_before_date = iso(addDays(today(), parseInt(p.default_best_before_days, 10)));
-			}
-			const log = await post(`/stock/products/by-barcode/${encodeURIComponent(code)}/${mode.path}`, body);
-			const after = await get(`/stock/products/${p.id}`);
-			entry.product = S.data.productsById.get(String(p.id)) || p;
-			entry.stock = parseFloat(after.stock_amount) || 0;
-			entry.tid = Array.isArray(log) && log.length ? log[0].transaction_id : null;
-			if (navigator.vibrate) navigator.vibrate(30);
-			flutter();
-			loadStock().then(() => renderNav());
-		}
-		catch (e)
-		{
-			entry.error = e.message;
-			entry.unknown = /not.*found|no product/i.test(e.message);
-			if (navigator.vibrate) navigator.vibrate([40, 60, 40]);
-		}
-		S.ui.scans.unshift(entry);
-		S.ui.scans = S.ui.scans.slice(0, 12);
-		const log = $('#scan-log');
-		if (log) log.innerHTML = S.ui.scans.map(scanResult).join('');
-	}
-
-	// ---------------------------------------------------------------- More view
-
-	function renderMore(v)
-	{
-		v.innerHTML = `
-			${topbar('More')}
-			${LINKS ? `<div class="more-grid">
-				${CLASSIC.map((n) => `<a class="card clickable" href="${U(n.href)}"><span class="ico">${icon(n.icon)}</span><span>${esc(n.label)}<small>${esc(n.sub)}</small></span></a>`).join('')}
-			</div>` : `<div class="card more-note">${icon('external')}<span>Recipes, chores, master data and Grocy's settings are in Grocy itself: open it from Home Assistant's sidebar.<small>To link to Grocy from here, give the Basil add-on Grocy's direct address (its "Link to Grocy" option).</small></span></div>`}
-			<div class="section-label" style="margin-top:28px">Account</div>
-			<div class="more-grid">
-				${LINKS
-					? `<a class="card clickable" href="${U('/usersettings')}"><span class="ico">${icon('user')}</span><span>${esc(C.userName || 'User')}<small>User settings</small></span></a>`
-					: `<div class="card more-user"><span class="ico">${icon('user')}</span><span>${esc(C.userName || 'User')}<small>Signed in to Grocy</small></span></div>`}
-				${STANDALONE
-					? `<button class="card clickable" data-act="disconnect" style="display:flex;align-items:center;gap:14px;font-weight:600"><span class="ico">${icon('logout')}</span><span>Disconnect<small>${esc(C.serverUrl || 'Forget the API key')}</small></span></button>`
-					: PROXIED ? '' : `<a class="card clickable" href="${U('/logout')}"><span class="ico">${icon('logout')}</span><span>Log out<small>End this session</small></span></a>`}
-			</div>
-			<p class="faint" style="margin:28px 6px">Basil Web is a prototype.${LINKS ? ' Anything not here yet opens in Grocy.' : ''}</p>`;
+		(B.views[r] || B.views.more)(v);
 	}
 
 	// ---------------------------------------------------------------- sheet & toast
@@ -1624,7 +1025,7 @@
 
 	function closeSheet(instant)
 	{
-		if (popupCam) popupCam.stop('closed');
+		emit('sheet-close');
 		document.querySelectorAll('.scrim, .sheet').forEach((el) =>
 		{
 			if (instant) return el.remove();
@@ -1640,10 +1041,10 @@
 		if (!host) return;
 		const el = document.createElement('div');
 		el.className = 'toast' + (opts.error ? ' err' : '');
-		el.innerHTML = `<span>${esc(msg)}</span>${opts.action ? `<button>${esc(opts.action)}</button>` : ''}`;
+		el.innerHTML = `${icon(opts.error ? 'alert' : 'checkCircle')}<span>${esc(msg)}</span>${opts.action ? `<button>${esc(opts.action)}</button>` : ''}`;
 		if (opts.action) el.querySelector('button').addEventListener('click', () => { el.remove(); opts.onAction(); });
 		host.append(el);
-		setTimeout(() => el.remove(), opts.action ? 6000 : 3000);
+		setTimeout(() => el.remove(), opts.action ? 6000 : opts.error ? 5000 : 3000);
 	}
 
 	// ---------------------------------------------------------------- events
@@ -1657,55 +1058,6 @@
 			document.documentElement.dataset.theme = S.theme;
 			renderView();
 		},
-		loc: (el) => { S.ui.loc = el.dataset.id; renderStockDynamic(); },
-		group: (el) => { S.ui.group = el.dataset.id; renderStockDynamic(); },
-		'toggle-all': () => { S.ui.showAll = !S.ui.showAll; renderStockDynamic(); },
-		'only-low': () => { S.ui.onlyLow = !S.ui.onlyLow; renderStockDynamic(); },
-		'only-due': () => { S.ui.onlyDue = !S.ui.onlyDue; renderStockDynamic(); },
-		'clear-q': () => { S.ui.q = ''; renderView(); $('#stock-q').focus(); },
-		product: (el) =>
-		{
-			openProduct(el.dataset.id);
-			const s = $('.sheet');
-			if (s) s.dataset.product = el.dataset.id;
-		},
-		'p-add': (el) => stockAction('p-add', el.dataset.id),
-		'p-consume': (el) => stockAction('p-consume', el.dataset.id),
-		'p-open': (el) => stockAction('p-open', el.dataset.id),
-		'p-spoil': (el) => stockAction('p-spoil', el.dataset.id),
-		'p-shop': (el) => shopAddProduct(el.dataset.id, 1),
-		'p-code': (el) => showCode(el.dataset.id),
-		'shop-done': (el) => shopToggleDone(el.dataset.id),
-		'shop-del': (el) => shopDelete(el.dataset.id),
-		'shop-add': () => openAddItem(),
-		'shop-low': () => shopBulk('low'),
-		'shop-clear': () => shopBulk('clear'),
-		'shop-add-product': (el) => shopAddProduct(el.dataset.id, el.dataset.amount),
-		'toggle-low': () => { S.ui.lowOpen = !S.ui.lowOpen; renderView(); },
-		'toggle-due': () => { S.ui.dueOpen = !S.ui.dueOpen; renderView(); },
-		'add-pick': (el) => { shopAddProduct(el.dataset.id, $('#add-amount').value); closeSheet(); },
-		'add-note': async () =>
-		{
-			const note = $('#add-q').value.trim();
-			if (!note) return;
-			closeSheet();
-			try
-			{
-				await post('/objects/shopping_list', { shopping_list_id: parseInt(S.ui.listId, 10), note, amount: parseFloat($('#add-amount').value) || 1 });
-				await loadShop();
-				renderView();
-				renderNav();
-			}
-			catch (e) { toast(e.message, { error: true }); }
-		},
-		week: async (el) =>
-		{
-			S.ui.weekOffset += parseInt(el.dataset.id, 10);
-			await loadPlan().catch((e) => toast(e.message, { error: true }));
-			renderView();
-		},
-		make: () => { S.ui.makeOpen = !S.ui.makeOpen; renderView(); },
-		'meal-done': (el) => mealToggle(el.dataset.id),
 		flutter: () => flutter(),
 		disconnect: () =>
 		{
@@ -1713,17 +1065,7 @@
 			location.reload();
 		},
 		connect: () => connect(),
-		'scan-mode': (el) => { S.ui.scanMode = el.dataset.id; renderView(); },
-		'cam-start': () => startLiveCam(),
-		'cam-search': () => openCameraSheet(findByBarcode),
-		'scan-undo': async (el) =>
-		{
-			const r = S.ui.scans.find((x) => String(x.tid) === el.dataset.id);
-			await undoTransaction(el.dataset.id);
-			if (r) r.undone = true;
-			const log = $('#scan-log');
-			if (log) log.innerHTML = S.ui.scans.map(scanResult).join('');
-		}
+		'connect-qr': () => scanKeyQr()
 	};
 
 	document.addEventListener('click', (e) =>
@@ -1738,83 +1080,22 @@
 
 	document.addEventListener('submit', (e) => e.preventDefault());
 
-	document.addEventListener('change', (e) =>
-	{
-		if (e.target.dataset.actChange === 'list')
-		{
-			S.ui.listId = e.target.value;
-			renderView();
-			renderNav();
-		}
-	});
-
-	const onStockSearch = debounce(() => renderStockDynamic(), 120);
-	document.addEventListener('input', (e) =>
-	{
-		if (e.target.id === 'stock-q')
-		{
-			const hadQ = !!S.ui.q;
-			S.ui.q = e.target.value;
-			if (hadQ !== !!S.ui.q)
-			{
-				// swap the clear button in/out without losing focus
-				const pos = e.target.selectionStart;
-				renderView();
-				const i = $('#stock-q');
-				i.focus();
-				i.setSelectionRange(pos, pos);
-			}
-			else onStockSearch();
-		}
-	});
-
 	document.addEventListener('keydown', (e) =>
 	{
 		if (e.key === 'Escape') closeSheet();
-		if (e.target.id === 'scan-input' && e.key === 'Enter')
-		{
-			const code = e.target.value;
-			e.target.value = '';
-			doScan(code);
-		}
-		// A barcode or Grocycode in the stock search opens that product
-		if (e.target.id === 'stock-q' && e.key === 'Enter' && /^(\d{6,}|grcy:\S+)$/i.test(e.target.value.trim()))
-		{
-			findByBarcode(e.target.value);
-		}
-		// "/" jumps to search, like most modern web apps
-		if (e.key === '/' && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) && S.route === 'stock')
-		{
-			e.preventDefault();
-			$('#stock-q').focus();
-		}
 	});
-
-	// Keep a hardware (keyboard wedge) scanner's input landing in the scan field
-	document.addEventListener('keydown', (e) =>
-	{
-		if (S.route !== 'scan' || $('.sheet.open')) return;
-		const input = $('#scan-input');
-		if (input && document.activeElement !== input && /^[\w-]$/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey)
-		{
-			input.focus();
-		}
-	}, true);
 
 	function route()
 	{
 		const r = (location.hash.replace(/^#\/?/, '') || 'stock').split('?')[0];
 		const prev = S.route;
-		S.route = NAV.some((n) => n.id === r) ? r : 'stock';
-		if (S.route !== 'scan' && liveCam) liveCam.stop('left');
+		S.route = NAV.some((n) => n.id === r) ? r : NAV.some((n) => n.id === 'stock') ? 'stock' : NAV[0].id;
+		emit('leave', prev, S.route);
 		closeSheet(true);
 		renderNav();
 		renderView();
-		resumeLiveCam();
-		if (S.route === 'plan' && S.loaded && prev !== 'plan')
-		{
-			loadPlan().then(renderView).catch((e) => toast(e.message, { error: true }));
-		}
+		emit('route', S.route, prev);
+		if (S.loaded && prev !== S.route && (S.route === 'stock' || S.route === 'shop')) refresh(true);
 		window.scrollTo(0, 0);
 	}
 
@@ -1824,13 +1105,20 @@
 	document.addEventListener('visibilitychange', () =>
 	{
 		// Let the camera go while Basil is out of sight, and take it back after
-		if (document.visibilityState === 'hidden')
-		{
-			if (liveCam) liveCam.stop('hidden');
-			if (popupCam) closeSheet(true);
-		}
-		else resumeLiveCam();
+		emit(document.visibilityState);
 		if (document.visibilityState === 'visible' && S.loaded) refresh(true);
+	});
+
+	Object.assign(B, {
+		C, S, ASSETS, API: () => API, PROXIED, STANDALONE, LINKS, U, flag, NEVER, api, get, post, put, del, on, emit,
+		esc, $, b64, nf, byName, debounce, icon, ICONS, brandMark, flutter, hue, imgTag, hydrateImages, thumb, recipeThumb,
+		iso, parseDay, today, addDays, daysUntil, fmtDay, loc, grp, qu, quName, amountText,
+		loadStock, loadShop, refresh, dueInfo, productRows, makeRow, matchesQuery, realDate, stripHtml, putEntry, isParent,
+		renderNav, renderShell, topbar, renderView, openSheet, closeSheet, toast, actions, route, restart,
+		prefs, setPref, aiReady, raw, httpError, truthy, ufv, flagged, ensureUserfields,
+		productPictureUrl, shrinkImage, newPictureName, setProductPicture, uploadUserfile, choosePhoto, viewPhoto,
+		labels, printEntry, printProduct, sound, buzz, dialog, confirmDialog, pickDialog, numberDialog, dateDialog,
+		loadScriptOnce, qrSvg, STORE_KEY, VERSION, classic: () => CLASSIC
 	});
 
 	// ---------------------------------------------------------------- boot
@@ -1850,7 +1138,7 @@
 		C.userSettings = settings || {};
 		const u = Array.isArray(user) ? user[0] : user;
 		C.userName = u ? (u.display_name || u.username) : '';
-		DUE_SOON_DAYS = parseInt(C.userSettings.stock_due_soon_days || 5, 10);
+		C.dueSoonDays = parseInt(C.userSettings.stock_due_soon_days || 5, 10);
 	}
 
 	// The add-on can't fix its own settings from here, so say what to change in Home Assistant
@@ -1880,15 +1168,50 @@
 			<div style="min-height:100vh;display:grid;place-items:center;padding:20px">
 				<form class="card" id="connect" style="width:min(440px,100%);padding:28px">
 					<div class="brand" style="margin-bottom:10px;--logo-h:36px">${brandMark()}</div>
-					<p class="muted" style="margin:0 0 20px">Connect to your Grocy server. Create an API key in Grocy under <i>Manage API keys</i>.</p>
+					<p class="muted" style="margin:0 0 20px">Connect to your Grocy server. In Grocy, open <i>Manage API keys</i> from settings, create a key and show its QR code.</p>
 					${askUrl ? `<div class="field"><label for="c-url">Grocy URL</label><input id="c-url" inputmode="url" autocomplete="url" placeholder="http://homeassistant.local:9192" value="${esc(C.serverUrl || '')}"></div>` : ''}
 					<div class="field"><label for="c-key">API key</label><input id="c-key" autocomplete="off" spellcheck="false" value="${esc(C.apiKey || '')}"></div>
+					<p class="warn-text" id="c-http" hidden>Unencrypted HTTP! Fine on your home network; use HTTPS for remote access.</p>
+					${B.cameraUnavailable && !B.cameraUnavailable() ? `<button class="btn block" data-act="connect-qr" style="margin-bottom:14px">${icon('qr')}Scan the API key's QR code</button>` : ''}
 					${askUrl ? `<p class="faint" style="margin:-4px 0 16px;font-size:13px">Or paste the text behind an API key's QR code (<code>URL|key</code>) into the URL field.</p>` : ''}
 					${error ? `<p style="color:var(--danger);margin:0 0 14px">${esc(error)}</p>` : ''}
 					<button class="btn primary block" data-act="connect">Connect</button>
 					<p class="faint" style="margin:14px 0 0;font-size:13px">The key is stored in this browser only.</p>
 				</form>
 			</div>`;
+		const url = $('#c-url');
+		const warn = () => { $('#c-http').hidden = !/^http:\/\//i.test((url ? url.value : '') || location.href) || (!url && location.protocol === 'https:'); };
+		if (url) url.addEventListener('input', warn);
+		warn();
+	}
+
+	// Grocy's API key QR code: "<grocy>/api|<key>"
+	function parseKeyQr(text)
+	{
+		text = String(text || '').trim();
+		if (!text) throw new Error('Empty QR code scanned.');
+		const parts = text.split('|');
+		if (parts.length !== 2) throw new Error('Not a Grocy API QR code. In Grocy, open Manage API keys and tap the QR code button.');
+		const [url, key] = parts.map((x) => x.trim());
+		if (!key || /\s/.test(key)) throw new Error('Grocy API key in QR code looks invalid. Try regenerating the key in Grocy.');
+		try { if (!/^https?:$/.test(new URL(url).protocol)) throw new Error('not http'); }
+		catch (e) { throw new Error('Invalid server URL in QR code: ' + url); }
+		return { url, key };
+	}
+
+	function scanKeyQr()
+	{
+		B.openCameraSheet((code) =>
+		{
+			try
+			{
+				const { url, key } = parseKeyQr(code);
+				if ($('#c-url')) $('#c-url').value = url;
+				$('#c-key').value = key;
+				connect();
+			}
+			catch (e) { renderConnect(e.message); }
+		}, { title: 'Scan the API key', hint: 'In Grocy: Manage API keys, then the QR code button' });
 	}
 
 	async function connect()
@@ -1912,7 +1235,10 @@
 		{
 			await loadRemoteConfig();
 			localStorage.setItem(STORE_KEY, JSON.stringify({ serverUrl: C.serverUrl, apiKey: C.apiKey }));
-			start();
+			const [info, products, locations] = await Promise.all([get('/system/info').catch(() => null), get('/objects/products').catch(() => []), get('/objects/locations').catch(() => [])]);
+			await start();
+			const version = info && info.grocy_version ? info.grocy_version.Version : '';
+			toast(`Found Grocy ${version} · ${products.length} products · ${locations.length} locations`.replace('  ', ' '));
 		}
 		catch (e)
 		{
@@ -1922,12 +1248,21 @@
 		}
 	}
 
-	function start()
+	async function start()
 	{
 		buildNav();
 		renderShell();
 		route();
+		await ensureUserfields();
 		refresh();
+	}
+
+	// Settings that change the tabs (Scan only) rebuild the shell
+	function restart()
+	{
+		buildNav();
+		renderShell();
+		route();
 	}
 
 	new MutationObserver(() => hydrateImages()).observe(document.getElementById('app').parentNode, { childList: true, subtree: true });
@@ -1943,22 +1278,29 @@
 		}
 	}, true);
 
-	if (PROXIED)
+	function boot()
 	{
-		const boot = () => loadRemoteConfig().then(start, renderProxyError);
-		actions.retry = boot;
-		boot();
+		if (PROXIED)
+		{
+			const go = () => loadRemoteConfig().then(start, renderProxyError);
+			actions.retry = go;
+			go();
+		}
+		else if (STANDALONE && !((C.serverUrl || C.apiBase) && C.apiKey))
+		{
+			renderConnect();
+		}
+		else if (STANDALONE)
+		{
+			loadRemoteConfig().then(start, (e) => renderConnect(`Couldn't connect: ${e.message}`));
+		}
+		else
+		{
+			start();
+		}
 	}
-	else if (STANDALONE && !((C.serverUrl || C.apiBase) && C.apiKey))
-	{
-		renderConnect();
-	}
-	else if (STANDALONE)
-	{
-		loadRemoteConfig().then(start, (e) => renderConnect(`Couldn't connect: ${e.message}`));
-	}
-	else
-	{
-		start();
-	}
+
+	// The area files register their views and actions as they load, after this file
+	if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+	else setTimeout(boot);
 })();

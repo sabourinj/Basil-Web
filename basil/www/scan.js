@@ -1,0 +1,1003 @@
+/* Basil Web: the Scan tab, the way Basil for Android scans. Loaded after app.js (the shared
+ * core, Basil), camera.js, lookup.js and stock.js. */
+(function (B)
+{
+	'use strict';
+	const { C, S, LINKS, U, NEVER, get, post, put, del, esc, $, nf, icon, thumb, iso, parseDay, today, addDays, fmtDay, loc, grp, qu, quName, amountText,
+		loadStock, refresh, topbar, renderView, renderNav, openSheet, closeSheet, toast, actions, flutter, prefs, aiReady, truthy, flagged, labels,
+		printEntry, printProduct, sound, buzz, dialog, confirmDialog, pickDialog, numberDialog, dateDialog, choosePhoto, setProductPicture, realDate, putEntry } = B;
+
+	// Set while the Scan tab's camera is on, so it comes back on with the tab
+	const CAM_PREF = 'basil.camera';
+	const REPEAT_MS = 1500;
+	const REJECT = [/^[a-z][a-z0-9+.-]*:\/\//i, /^www\./i];
+	let liveCam = null;
+	let busy = false, last = { code: '', at: 0 }, resultTimer = 0;
+	const asked = new Set();
+
+	const MODES = [
+		{ id: 'purchase', label: 'Purchase', icon: 'plus', verb: 'Added' },
+		{ id: 'consume', label: 'Consume', icon: 'minus', verb: 'Used' },
+		{ id: 'open', label: 'Open', icon: 'open', verb: 'Opened' }
+	];
+	const modes = () => (prefs.scanOnly ? MODES.concat([{ id: 'stock', label: 'Stock', icon: 'box', verb: '' }]) : MODES);
+	const mode = () => modes().find((m) => m.id === S.ui.scanMode) || MODES[0];
+	const deviceLoc = () => (prefs.deviceLocation && loc(prefs.deviceLocation)) || null;
+
+	// ---------------------------------------------------------------- camera on the Scan tab
+
+	function startLiveCam()
+	{
+		if (liveCam || B.cameraUnavailable()) return;
+		S.ui.camError = '';
+		localStorage.setItem(CAM_PREF, '1');
+		const cam = B.startCamera((code) => doScan(code), {
+			idle: true,
+			onStop: (why) =>
+			{
+				if (liveCam === cam) liveCam = null;
+				if (why === 'user' || why === 'idle') localStorage.removeItem(CAM_PREF);
+				if (why && why.error)
+				{
+					localStorage.removeItem(CAM_PREF);
+					S.ui.camError = why.error;
+				}
+				cam.el.remove();
+				updateHero();
+			}
+		});
+		liveCam = cam;
+		updateHero();
+	}
+
+	function placeLiveCam()
+	{
+		const slot = $('#cam-slot');
+		if (!liveCam || !slot) return;
+		slot.replaceWith(liveCam.el);
+		// Taking the video out of the page paused it
+		liveCam.video.play().catch(() => {});
+		liveCam.pause(!!S.ui.prompting);
+	}
+
+	// Turns the Scan tab's camera back on if it was on when the tab was left
+	function resumeLiveCam()
+	{
+		if (S.route === 'scan' && !liveCam && document.visibilityState === 'visible' && localStorage.getItem(CAM_PREF) && !B.cameraUnavailable())
+		{
+			startLiveCam();
+		}
+	}
+
+	// While a question is open, scans wait (the camera pauses) and the result stays up
+	async function prompt(fn)
+	{
+		S.ui.prompting = true;
+		if (liveCam) liveCam.pause(true);
+		clearTimeout(resultTimer);
+		try { return await fn(); }
+		finally
+		{
+			S.ui.prompting = false;
+			if (liveCam) liveCam.pause(false);
+			armResult();
+		}
+	}
+
+	// ---------------------------------------------------------------- Scan view
+
+	function renderScan(v)
+	{
+		const m = mode();
+		const dl = deviceLoc();
+		v.innerHTML = `
+			${topbar('Scan', `
+				<button class="icon-btn" data-act="leftovers" title="Add leftovers">${icon('takeout')}</button>
+				<button class="icon-btn ${S.ui.transfer ? 'on' : ''}" data-act="transfer" title="Transfer mode">${icon('moveDown')}</button>`)}
+			${S.ui.transfer ? `
+			<div class="banner transfer">${icon('moveDown')}<span>Moving scanned items to<b>${esc((loc(S.ui.transfer) || {}).name || '?')}</b></span><button class="btn danger" data-act="transfer-end">End</button></div>` : `
+			${dl && (m.id === 'purchase' || m.id === 'consume') ? `<div class="faint scan-loc">${B.locIcon(dl)}${m.id === 'purchase' ? 'Purchases go to' : 'Consumes from'} ${esc(dl.name)}${m.id === 'consume' ? ' first' : ''}</div>` : ''}
+			<div class="mode-switch m-${m.id}" role="tablist">
+				${modes().map((x) => `<button class="${x.id === m.id ? 'on' : ''}" data-act="scan-mode" data-id="${x.id}" role="tab">${icon(x.icon)}${x.label}</button>`).join('')}
+			</div>`}
+			${S.ui.link ? `<div class="banner link">${icon('link')}<span>Linking to <b>${esc(S.ui.link.p.name)}</b>: scan the single item's barcode</span><button class="btn" data-act="link-cancel">Cancel</button></div>` : ''}
+			<div id="scan-hero">${heroHtml()}</div>
+			<div id="scan-result">${resultHtml()}</div>
+			<div class="scan-input-row">
+				<label class="search">
+					${icon('qr')}
+					<input id="scan-input" placeholder="Type a barcode" autocomplete="off" inputmode="numeric">
+				</label>
+				${prefs.produce ? `<button class="btn produce-btn" data-act="produce" title="Produce without a barcode">${icon('pepper')}</button>` : ''}
+			</div>
+			<div class="stack" id="scan-log">${S.ui.scans.filter((r) => r !== S.ui.result).map(logHtml).join('')}</div>`;
+		placeLiveCam();
+		armResult();
+		// On a phone, focusing the field would pop the keyboard up over the camera
+		if (matchMedia('(pointer: fine)').matches) setTimeout(() => { const i = $('#scan-input'); if (i && !$('.sheet.open')) i.focus(); }, 30);
+	}
+
+	function heroHtml()
+	{
+		if (liveCam) return '<div id="cam-slot"></div>';
+		const why = B.cameraUnavailable();
+		const verb = S.ui.transfer ? 'move' : mode().label.toLowerCase();
+		if (why)
+		{
+			return `
+				<div class="scan-hero">
+					${icon('scan')}
+					<b>Ready to ${verb}</b>
+					Scan with a USB or Bluetooth scanner, or type a barcode or Grocycode and press Enter.
+					<small class="scan-note">${esc(why)}</small>
+				</div>`;
+		}
+		return `
+			<button class="scan-hero tap" type="button" data-act="cam-start">
+				${icon('camera')}
+				<b>Tap to scan</b>
+				Point the camera at barcodes to ${verb} them. A USB or Bluetooth scanner works too, or type a code below.
+				${S.ui.camError ? `<small class="scan-note err">${esc(S.ui.camError)}</small>` : ''}
+			</button>`;
+	}
+
+	function updateHero()
+	{
+		const host = $('#scan-hero');
+		if (!host) return;
+		host.innerHTML = heroHtml();
+		placeLiveCam();
+	}
+
+	// ---------------------------------------------------------------- the result card
+
+	const verbFor = (r) => r.transfer ? 'Moved' : { purchase: 'Added', consume: 'Used', open: 'Opened' }[r.mode] || '';
+
+	function resultHtml()
+	{
+		const r = S.ui.result;
+		if (!r) return '';
+		const secs = prefs.resultSeconds;
+		const close = `<button class="icon-btn countdown ${secs && !S.ui.prompting ? 'run' : ''}" data-act="result-close" title="Clear" style="--secs:${secs}s">${icon('x')}</button>`;
+		if (r.loading)
+		{
+			return `<div class="card result loading"><span class="spinner"></span><div class="body"><div class="title">${esc(r.loading)}</div><div class="faint">${esc(r.code || '')}</div></div></div>`;
+		}
+		if (r.error)
+		{
+			return `<div class="card result err">${icon('alert')}<div class="body"><div class="title">${esc(r.error).replace(/\n/g, '<br>')}</div>${r.code ? `<div class="faint">${esc(r.code)}</div>` : ''}${r.unknown && LINKS ? `<a class="muted" href="${U('/purchase?barcode=' + encodeURIComponent(r.code))}">Create it in Grocy →</a>` : ''}</div>${close}</div>`;
+		}
+		if (r.linking)
+		{
+			return `<div class="card result link">${thumb(r.p, 200, 'md')}<div class="body"><div class="kicker">Link a single item</div><div class="title">Scan the barcode of one ${esc(r.p.name)} to link it to this pack.</div></div><button class="icon-btn" data-act="link-cancel" title="Cancel">${icon('x')}</button></div>`;
+		}
+		const p = r.p;
+		const acts = [];
+		if (r.mode === 'purchase' && r.stock > 0 && !r.undone && !r.transfer)
+		{
+			if (r.stockId) acts.push(`<button class="pill" data-act="r-qty">${icon('plus', 'tiny')}×${nf.format(r.amount)}</button>`);
+			if (labels()) acts.push(`<button class="pill ${r.printing ? 'pulse' : ''}" data-act="r-print">${icon('printer', 'tiny')}Print</button>`);
+			acts.push(`<button class="pill ${r.opened ? 'done' : ''}" data-act="r-open" ${r.opened ? 'disabled' : ''}>${icon(r.opened ? 'check' : 'open', 'tiny')}Open</button>`);
+			if (r.code && !/^grcy:/i.test(r.code)) acts.push(`<button class="pill" data-act="r-link">${icon('link', 'tiny')}Link</button>`);
+		}
+		if ((r.mode === 'consume' || r.mode === 'open') && !r.undone && !r.leftover && !r.transfer)
+		{
+			acts.push(`<button class="pill ${r.shopped ? 'done' : ''}" data-act="r-shop" ${r.shopped ? 'disabled' : ''}>${icon(r.shopped ? 'check' : 'cart', 'tiny')}Shop</button>`);
+			acts.push(`<button class="pill ${r.blocked ? 'done' : ''}" data-act="r-block" ${r.blocked ? 'disabled' : ''}>${icon('ban', 'tiny')}Block</button>`);
+		}
+		// Opening one of several splits Grocy's stock row, and Grocy's undo can't join it again
+		if (r.tid && !r.undone && !r.leftoverGone && !(r.opened && r.amount > 1)) acts.unshift(`<button class="pill" data-act="r-undo">${icon('undo', 'tiny')}Undo</button>`);
+		const stockLine = r.transfer ? r.transferText : `${r.mode === 'purchase' ? 'New stock level' : 'Remaining stock'}: ${amountText(r.stock, p.qu_id_stock)}`;
+		return `
+			<div class="card result ok m-${r.mode}">
+				${p.picture_file_name || r.localPicture ? (r.localPicture ? `<div class="thumb md"><img alt="" src="${r.localPicture}"></div>` : thumb(p, 280, 'md')) : `<button class="thumb md add-pic" data-act="r-photo" title="Add a picture">${icon('camera')}</button>`}
+				<div class="body">
+					<div class="kicker">${esc(r.undone ? 'Undone' : r.message || `${verbFor(r)} ${nf.format(r.amount)}`)} · ${esc(r.time)}</div>
+					<div class="title">${esc(p.name)}</div>
+					<div class="muted">${esc(stockLine)}</div>
+					${r.locNote ? `<div class="faint">${B.locIcon(loc(r.locId))}${esc(r.locNote)}</div>` : ''}
+					${r.parentMore ? `<div class="faint">${icon('archive', 'tiny')}${esc(r.parentMore)}</div>` : ''}
+					${r.frozenWarn ? `<div class="amber-text">${icon('alert', 'tiny')}This product is marked “should not be frozen”</div>` : ''}
+					${r.dnb ? `<span class="tag red">${icon('alert')}Do not buy</span>` : ''}
+					${acts.length ? `<div class="pills">${acts.join('')}</div>` : ''}
+				</div>
+				${close}
+			</div>`;
+	}
+
+	function logHtml(r)
+	{
+		if (r.error || r.loading || r.linking) return '';
+		return `
+			<div class="card result small">
+				${thumb(r.p, 104, 'sm')}
+				<div class="body">
+					<div class="kicker">${esc(r.undone ? 'Undone' : `${verbFor(r)} ${nf.format(r.amount)}`)} · ${esc(r.time)}</div>
+					<div class="title">${esc(r.p.name)}</div>
+				</div>
+				${r.tid && !r.undone && !r.leftoverGone ? `<button class="btn" data-act="scan-undo" data-id="${esc(r.tid)}">${icon('undo')}Undo</button>` : r.undone ? '<span class="tag">Undone</span>' : ''}
+			</div>`;
+	}
+
+	function showResult(r)
+	{
+		if (r && !r.loading && !r.error && !r.linking && r.p && !S.ui.scans.includes(r))
+		{
+			S.ui.scans.unshift(r);
+			S.ui.scans = S.ui.scans.slice(0, 12);
+		}
+		S.ui.result = r;
+		paintResult();
+	}
+
+	function paintResult()
+	{
+		const box = $('#scan-result');
+		if (box) box.innerHTML = resultHtml();
+		const log = $('#scan-log');
+		if (log) log.innerHTML = S.ui.scans.filter((x) => x !== S.ui.result).map(logHtml).join('');
+		armResult();
+	}
+
+	// The result clears itself after the time set in Settings (0 is never)
+	function armResult()
+	{
+		clearTimeout(resultTimer);
+		const r = S.ui.result;
+		if (!r || r.loading || r.linking || !prefs.resultSeconds || S.ui.prompting) return;
+		resultTimer = setTimeout(() => { if (S.ui.result === r) { S.ui.result = null; paintResult(); } }, prefs.resultSeconds * 1000);
+	}
+
+	function fail(msg, code, opts)
+	{
+		opts = opts || {};
+		sound(opts.server ? 'server' : 'error');
+		buzz([0, 250, 200, 250]);
+		showResult({ error: msg, code, unknown: !!opts.unknown });
+	}
+
+	const loading = (text, code) => showResult({ loading: text, code });
+	const now = () => new Date().toLocaleTimeString(C.locale, { hour: '2-digit', minute: '2-digit' });
+	const isServerError = (e) => e instanceof TypeError || (e.status && e.status >= 500);
+
+	// ---------------------------------------------------------------- the scan pipeline
+
+	// Looks a barcode up. A UPC-A code reads as 12 digits but is often stored as its 13-digit
+	// EAN form (a leading 0), or the other way round, so the other form is tried too.
+	async function productByBarcode(code)
+	{
+		const at = (c) => get(`/stock/products/by-barcode/${encodeURIComponent(c)}`).then((r) => ({ code: c, info: r }));
+		try
+		{
+			return await at(code);
+		}
+		catch (e)
+		{
+			const other = /^\d{12}$/.test(code) ? '0' + code : /^0\d{12}$/.test(code) ? code.slice(1) : null;
+			if (!other || !(e.status === 400 || /not.*found|no product/i.test(e.message))) throw e;
+			return at(other).catch(() => { throw e; });
+		}
+	}
+
+	// The barcode's own row: its amount is what one scan counts as (a pack can be 12)
+	async function barcodeRow(found)
+	{
+		if (found.info.barcode && found.info.barcode.id) return found.info.barcode;
+		if (/^grcy:/i.test(found.code)) return null;
+		const rows = await get(`/objects/product_barcodes?query[]=barcode=${encodeURIComponent(found.code)}`).catch(() => []);
+		return rows[0] || null;
+	}
+
+	async function doScan(code, opts)
+	{
+		opts = opts || {};
+		code = String(code || '').trim();
+		if (!code) return;
+		if (S.ui.prompting)
+		{
+			// Answer the question first
+			sound('error');
+			buzz([0, 250, 200, 250, 200, 250, 200, 250, 200, 250]);
+			const d = $('.dlg');
+			if (d) { d.classList.remove('flash'); void d.offsetWidth; d.classList.add('flash'); }
+			return;
+		}
+		if (busy) return;
+		if (S.ui.link) return linkChild(code);
+		if (code === last.code && Date.now() - last.at < REPEAT_MS && !opts.again) return;
+		last = { code, at: Date.now() };
+		if (S.route !== 'scan' && !opts.here) location.hash = '#/scan';
+		if (REJECT.some((re) => re.test(code))) return fail('Not a product code', code);
+		busy = true;
+		try
+		{
+			if (S.ui.transfer) await transferScan(code, opts);
+			else await scanOne(code, opts);
+		}
+		finally
+		{
+			busy = false;
+			last.at = Date.now();
+			if (liveCam) liveCam.wake();
+		}
+	}
+
+	async function scanOne(code, opts)
+	{
+		const m = mode();
+		loading('Identifying product…', code);
+		let found, newly = !!opts.newProduct;
+		try
+		{
+			found = await productByBarcode(code);
+		}
+		catch (e)
+		{
+			if (isServerError(e) && !e.status) return fail('Connection Error: Check your network.', code, { server: true });
+			if (m.id !== 'purchase') return fail('Product not found in Grocy.', code, { unknown: true });
+			const made = await addUnknown(code);
+			if (!made) return;
+			found = made;
+			newly = true;
+		}
+		code = found.code;
+		const p = found.info.product;
+		if (m.id === 'stock')
+		{
+			S.ui.result = null;
+			paintResult();
+			return B.openProduct(p.id);
+		}
+		let row = null;
+		try { row = await barcodeRow(found); } catch (e) { /* use 1 */ }
+		const amount = opts.amount || (row && parseFloat(row.amount) > 0 ? parseFloat(row.amount) : 1);
+		const r = { mode: m.id, code, p, amount, time: now(), barcodeRow: row, newly, produce: !!opts.produce };
+		if (m.id === 'purchase') return purchase(r, found.info);
+		return consumeOrOpen(r);
+	}
+
+	// A barcode Grocy doesn't know, looked up as Settings says
+	async function addUnknown(code)
+	{
+		if (prefs.lookup === 'off')
+		{
+			fail('Barcode not in Grocy.\n(Looking up unknown barcodes is off in Settings.)', code, { unknown: true });
+			return null;
+		}
+		loading('Looking up externally…', code);
+		let note = '';
+		try
+		{
+			if (prefs.lookup === 'basil')
+			{
+				const { hit, networkError } = await B.basilLookup(code);
+				if (hit)
+				{
+					const made = await B.addFromHit(code, hit);
+					await loadStock();
+					if (made.image)
+					{
+						S.ui.pictureComing = made.id;
+						B.pictureFromUrl(made.id, made.image).then(() => loadStock()).catch(() => {}).finally(() => { S.ui.pictureComing = null; });
+					}
+				}
+				else note = networkError ? '\n(Network error during external lookup.)' : '';
+			}
+			else
+			{
+				await get(`/stock/barcodes/external-lookup/${encodeURIComponent(code)}?add=true`);
+				await loadStock();
+			}
+		}
+		catch (e)
+		{
+			if (e.status && e.status !== 400) note = `\n(Barcode lookup failed (HTTP ${e.status}).)`;
+			else if (e.message) note = '\n(' + e.message + ')';
+		}
+		try
+		{
+			return await productByBarcode(code);
+		}
+		catch (e)
+		{
+			fail(e.status === 400 || !e.status ? 'Barcode not recognized.' + note : `HTTP ${e.status}: Unable to identify product.`, code, { unknown: true });
+			return null;
+		}
+	}
+
+	function shelfLife(p, toLoc)
+	{
+		const frozen = toLoc && toLoc.is_freezer == 1 && parseInt(p.default_best_before_days_after_freezing, 10) > 0;
+		return parseInt(frozen ? p.default_best_before_days_after_freezing : p.default_best_before_days, 10) || 0;
+	}
+
+	async function purchase(r, info)
+	{
+		let p = r.p;
+		const dl = deviceLoc();
+		// A new product: Gemini fills in where it goes and how long it lasts
+		if (r.newly && aiReady() && B.ai)
+		{
+			loading('Analyzing product…', r.code);
+			await B.ai.newProduct(p, { keepGroup: r.produce }).catch(() => {});
+			p = r.p = (await get(`/stock/products/${p.id}`).catch(() => ({ product: p }))).product || p;
+		}
+		const [uf, bf] = await Promise.all([
+			get(`/userfields/products/${p.id}`).catch(() => ({})),
+			r.barcodeRow ? get(`/userfields/product_barcodes/${r.barcodeRow.id}`).catch(() => ({})) : Promise.resolve({})
+		]);
+		r.dnb = truthy((uf || {}).do_not_buy);
+		r.autoPrint = (bf || {}).auto_print_label == '1';
+		if (r.dnb && !await prompt(() => confirmDialog({ icon: 'alert', title: 'Do Not Buy', danger: true, ok: 'Purchase anyway', body: `${p.name} is marked Do Not Buy in Grocy. Purchase it anyway?` })))
+		{
+			S.ui.result = null;
+			return paintResult();
+		}
+
+		// When it's due: the product group's expiration strategy decides
+		const group = grp(p.product_group_id);
+		const strategy = (group && B.ufv(group, 'expiration_strategy')) || 'ai_estimate';
+		const days = shelfLife(p, dl);
+		let due = null;
+		if (strategy === 'user_entry')
+		{
+			buzz([0, 150, 100, 150]);
+			due = await prompt(() => dateDialog({ title: 'Set Expiration', body: p.name, start: iso(addDays(today(), Math.max(0, days))) }));
+			if (!due) { S.ui.result = null; return paintResult(); }
+		}
+		else if (strategy !== 'not_required' && strategy !== '')
+		{
+			if (days > 0) due = iso(addDays(today(), days));
+			else if (days === -1) due = NEVER;
+			else if (r.autoPrint && aiReady() && B.ai)
+			{
+				loading('Estimating shelf life…', r.code);
+				const est = await B.ai.shelfLife(p).catch(() => 0);
+				if (est > 0) due = iso(addDays(today(), est));
+			}
+		}
+		r.due = due;
+		r.price = parseFloat(info.last_price) > 0 ? parseFloat(info.last_price) : parseFloat(p.default_price) > 0 ? parseFloat(p.default_price) : null;
+		const body = { amount: r.amount, transaction_type: 'purchase' };
+		if (due) body.best_before_date = due;
+		if (r.price) body.price = r.price;
+		if (dl) body.location_id = dl.id;
+		loading('Adding stock…', r.code);
+		try
+		{
+			const log = await post(`/stock/products/${p.id}/add`, body);
+			const first = Array.isArray(log) && log[0];
+			r.tid = first ? first.transaction_id : null;
+			r.stockId = first ? first.stock_id : null;
+			r.locId = first ? first.location_id : dl ? dl.id : p.location_id;
+		}
+		catch (e)
+		{
+			return fail(e.status ? `HTTP ${e.status}: Action failed` + (e.message ? `\n(${e.message})` : '') : 'Connection Error: Action failed', r.code, { server: isServerError(e) });
+		}
+		if (dl) r.locNote = `Added to ${dl.name}`;
+		// Gemini's shelf life then counts from the freezer's days
+		const at = loc(r.locId);
+		r.frozen = !!(at && at.is_freezer == 1);
+		r.frozenWarn = dl && dl.is_freezer == 1 && p.should_not_be_frozen == 1;
+		await afterBooking(r);
+		if (r.autoPrint && labels())
+		{
+			sound('printed');
+			printPurchase(r);
+		}
+		buzz(r.autoPrint ? [0, 200, 100, 200] : 200);
+		if (aiReady() && B.ai) B.ai.queueFill(r, strategy, !due);
+		photoPrompt(r);
+	}
+
+	async function consumeOrOpen(r)
+	{
+		const p = r.p;
+		const dl = deviceLoc();
+		loading(r.mode === 'open' ? 'Opening…' : 'Consuming stock…', r.code);
+		const [uf] = await Promise.all([get(`/userfields/products/${p.id}`).catch(() => ({}))]);
+		r.leftover = truthy((uf || {}).leftover);
+		const body = { amount: r.amount };
+		if (r.mode === 'consume') Object.assign(body, { transaction_type: 'consume', spoiled: false });
+		// Take from this device's location when it has enough there; otherwise let Grocy choose
+		if (dl && r.mode === 'consume')
+		{
+			const ents = await get(`/stock/products/${p.id}/entries`).catch(() => []);
+			const here = ents.filter((e) => e.location_id == dl.id).reduce((s, e) => s + (parseFloat(e.amount) || 0), 0);
+			if (here > 0 && here >= r.amount) body.location_id = dl.id;
+		}
+		try
+		{
+			// A Grocycode can name one stock entry, which Grocy honours by barcode
+			const path = /^grcy:/i.test(r.code) ? `/stock/products/by-barcode/${encodeURIComponent(r.code)}/${r.mode}` : `/stock/products/${p.id}/${r.mode}`;
+			const log = await post(path, body);
+			const first = Array.isArray(log) && log[0];
+			r.tid = first ? first.transaction_id : null;
+			r.locId = body.location_id || (first && first.location_id) || null;
+			if (dl && r.locId) r.locNote = `From ${(loc(r.locId) || {}).name || ''}`;
+		}
+		catch (e)
+		{
+			if (e.status === 400) return fail(r.mode === 'open' ? 'Nothing sealed to open.' : 'No stock found to consume!', r.code);
+			return fail(e.status ? `HTTP ${e.status}: Action failed` : 'Connection Error: Action failed', r.code, { server: isServerError(e) });
+		}
+		await afterBooking(r);
+		buzz(200);
+		// An eaten leftover leaves Grocy
+		if (r.leftover && r.stock <= 0)
+		{
+			r.leftoverGone = true;
+			paintResult();
+			del(`/objects/products/${p.id}`).then(() => loadStock()).catch(() => {});
+		}
+	}
+
+	async function afterBooking(r)
+	{
+		const after = await get(`/stock/products/${r.p.id}`).catch(() => null);
+		r.stock = after ? parseFloat(after.stock_amount) || 0 : 0;
+		if (after && after.product) r.p = after.product;
+		if (r.p.parent_product_id)
+		{
+			const parent = await get(`/stock/products/${r.p.parent_product_id}`).catch(() => null);
+			if (parent && parent.product)
+			{
+				const n = (parseFloat(parent.stock_amount_aggregated != null ? parent.stock_amount_aggregated : parent.stock_amount) || 0) - r.stock;
+				if (n > 0) r.parentMore = `+${nf.format(n)} more in ${parent.product.name}`;
+			}
+		}
+		flutter();
+		showResult(r);
+		loadStock().then(() => renderNav()).catch(() => {});
+	}
+
+	// ---------------------------------------------------------------- result actions
+
+	async function changeQty()
+	{
+		const r = S.ui.result;
+		if (!r || !r.stockId) return;
+		const n = await prompt(() => numberDialog({ title: 'Quantity Purchased', body: 'How many of this item did you buy?', sub: r.p.name, start: r.amount, presets: [2, 3, 4, 6] }));
+		if (!n || n === r.amount) return;
+		try
+		{
+			const ents = await get(`/stock/products/${r.p.id}/entries`);
+			const e = ents.find((x) => x.stock_id === r.stockId);
+			if (!e) return toast("That stock entry is gone, so its quantity can't change.", { error: true });
+			const amount = parseFloat(e.amount) + (n - r.amount);
+			if (amount <= 0) return toast("Some of this purchase is already used, so it can't go that low.", { error: true });
+			laterBooking(r, await putEntry(e, { amount }));
+			r.amount = n;
+			const after = await get(`/stock/products/${r.p.id}`);
+			r.stock = parseFloat(after.stock_amount) || 0;
+			paintResult();
+			loadStock().then(() => renderNav()).catch(() => {});
+		}
+		catch (e)
+		{
+			toast(e.message, { error: true });
+		}
+	}
+
+	// Labels for this purchase: the entry it made, one per item (one if it's opened)
+	async function printPurchase(r)
+	{
+		r.printing = true;
+		paintResult();
+		try
+		{
+			const ents = (await get(`/stock/products/${r.p.id}/entries`))
+				.sort((a, b) => (b.open == 1) - (a.open == 1) || (a.best_before_date || NEVER).localeCompare(b.best_before_date || NEVER));
+			const e = ents.find((x) => x.stock_id === r.stockId) || ents[0];
+			if (!e) await printProduct(r.p.id);
+			else
+			{
+				const count = e.open == 1 ? 1 : Math.ceil(r.amount);
+				try
+				{
+					for (let i = 0; i < count; i++)
+					{
+						if (i) await new Promise((ok) => setTimeout(ok, 100));
+						await printEntry(e.id);
+					}
+				}
+				catch (err) { await printProduct(r.p.id); }
+			}
+		}
+		catch (e)
+		{
+			toast('Print failed: ' + e.message, { error: true });
+		}
+		r.printing = false;
+		paintResult();
+	}
+
+	async function openAfterPurchase()
+	{
+		const r = S.ui.result;
+		if (!r) return;
+		try
+		{
+			laterBooking(r, await post(`/stock/products/${r.p.id}/open`, r.stockId ? { amount: 1, stock_entry_id: r.stockId } : { amount: 1 }));
+			r.opened = true;
+			paintResult();
+			loadStock().catch(() => {});
+		}
+		catch (e)
+		{
+			toast(e.message, { error: true });
+		}
+	}
+
+	// Grocy only undoes a booking with nothing booked on its stock after it, so a result
+	// remembers its later edits (quantity, open, Gemini's date and price) to undo them first
+	function laterBooking(r, log)
+	{
+		const tid = Array.isArray(log) && log[0] ? log[0].transaction_id : null;
+		if (tid) (r.laterTids = r.laterTids || []).push(tid);
+	}
+	B.laterBooking = laterBooking;
+
+	async function undoResult(r)
+	{
+		if (!r || !r.tid) return;
+		if (r.fixTimer) clearTimeout(r.fixTimer);
+		loadingInline(r);
+		try
+		{
+			while (r.laterTids && r.laterTids.length)
+			{
+				await post(`/stock/transactions/${r.laterTids[r.laterTids.length - 1]}/undo`).catch((e) => { if (!/undone|exist|not found/i.test(e.message)) throw e; });
+				r.laterTids.pop();
+			}
+			await post(`/stock/transactions/${r.tid}/undo`);
+			r.undone = true;
+			r.opened = false;
+			const after = await get(`/stock/products/${r.p.id}`).catch(() => null);
+			if (after) r.stock = parseFloat(after.stock_amount) || 0;
+			sound('undone');
+			loadStock().then(() => renderNav()).catch(() => {});
+		}
+		catch (e)
+		{
+			toast(/undone/i.test(e.message) ? 'Already undone' : e.message, { error: true });
+		}
+		paintResult();
+	}
+
+	function loadingInline(r)
+	{
+		const b = $('[data-act="r-undo"]');
+		if (b && S.ui.result === r) b.disabled = true;
+	}
+
+	async function shopFromResult()
+	{
+		const r = S.ui.result;
+		if (!r) return;
+		try
+		{
+			await B.addToList(r.p.id, 1);
+			r.shopped = true;
+			paintResult();
+			B.loadShop().then(() => renderNav()).catch(() => {});
+		}
+		catch (e) { toast(e.message, { error: true }); }
+	}
+
+	async function blockFromResult()
+	{
+		const r = S.ui.result;
+		if (!r) return;
+		try
+		{
+			await put(`/userfields/products/${r.p.id}`, { do_not_buy: '1' });
+			r.blocked = true;
+			toast(`${r.p.name} is marked Do Not Buy`);
+			paintResult();
+			loadStock().catch(() => {});
+		}
+		catch (e) { toast(e.message, { error: true }); }
+	}
+
+	// ---------------------------------------------------------------- multipack linking
+
+	function startLink()
+	{
+		const r = S.ui.result;
+		if (!r) return;
+		// Keep what the pack purchase booked: the stock it added is corrected after linking
+		S.ui.link = { p: r.p, code: r.code, barcodeRow: r.barcodeRow, amount: r.amount, price: r.price, due: r.due, locId: r.locId };
+		S.ui.result = { linking: true, p: r.p };
+		renderView();
+	}
+
+	function cancelLink()
+	{
+		S.ui.link = null;
+		S.ui.result = null;
+		renderView();
+	}
+
+	async function linkChild(child)
+	{
+		if (REJECT.some((re) => re.test(child))) return fail('Not a product code', child);
+		const L = S.ui.link;
+		if (child === L.code) return toast('That’s the pack’s own barcode. Scan one item from inside it.', { error: true });
+		const qty = await prompt(() => numberDialog({ title: 'Multipack Quantity', body: 'How many items are in this box?', sub: L.p.name, start: 12, presets: [6, 12, 24, 48], ok: 'Link & Save' }));
+		if (!qty) return;
+		busy = true;
+		S.ui.link = null;
+		loading('Linking barcodes…', child);
+		try
+		{
+			const existing = await get(`/objects/product_barcodes?query[]=barcode=${encodeURIComponent(child)}`);
+			if (!existing.length) await post('/objects/product_barcodes', { product_id: L.p.id, barcode: child, amount: 1 });
+			else if (existing[0].product_id != L.p.id) await put(`/objects/product_barcodes/${existing[0].id}`, { product_id: L.p.id, amount: 1, barcode: child });
+			let pack = L.barcodeRow;
+			if (!pack)
+			{
+				const rows = await get(`/objects/product_barcodes?query[]=barcode=${encodeURIComponent(L.code)}`);
+				pack = rows[0];
+			}
+			if (pack) await put(`/objects/product_barcodes/${pack.id}`, { amount: qty, barcode: pack.barcode, product_id: L.p.id });
+			const extra = qty - L.amount;
+			if (extra > 0)
+			{
+				const body = { amount: extra, transaction_type: 'purchase' };
+				if (L.due) body.best_before_date = L.due;
+				if (L.price) body.price = L.price;
+				if (L.locId) body.location_id = L.locId;
+				await post(`/stock/products/${L.p.id}/add`, body);
+			}
+			const after = await get(`/stock/products/${L.p.id}`);
+			busy = false;
+			showResult({ mode: 'purchase', p: after.product || L.p, amount: qty, time: now(), stock: parseFloat(after.stock_amount) || 0, message: 'Linking Successful!', transfer: true, transferText: `Updated stock: ${amountText(parseFloat(after.stock_amount) || 0, L.p.qu_id_stock)}` });
+			flutter();
+			loadStock().then(() => renderNav()).catch(() => {});
+		}
+		catch (e)
+		{
+			busy = false;
+			fail('Connection Error: Linking failed' + (e.message ? `\n(${e.message})` : ''), child, { server: isServerError(e) });
+		}
+		renderView();
+	}
+
+	// ---------------------------------------------------------------- transfer mode
+
+	async function startTransfer()
+	{
+		if (S.ui.transfer) return endTransfer();
+		const id = await pickDialog({
+			title: 'Transfer to',
+			body: 'Every item you scan moves here, until you end transfer mode.',
+			items: S.data.locations.map((l) => ({ value: String(l.id), label: (l.is_freezer == 1 ? '❄ ' : '') + l.name }))
+		});
+		if (!id) return;
+		S.ui.transfer = id;
+		S.ui.result = null;
+		renderView();
+	}
+
+	function endTransfer()
+	{
+		S.ui.transfer = null;
+		renderView();
+	}
+
+	async function transferScan(code, opts)
+	{
+		const to = loc(S.ui.transfer);
+		loading(`Transferring to ${to ? to.name : ''}…`, code);
+		let found;
+		try { found = await productByBarcode(code); }
+		catch (e) { return fail(e.status ? 'Product not found in Grocy.' : 'Connection Error: Check your network.', code, { server: !e.status }); }
+		const p = found.info.product;
+		let row = null;
+		try { row = await barcodeRow(found); } catch (e) { /* 1 */ }
+		const want = opts.amount && opts.transferCount ? opts.amount : (row && parseFloat(row.amount) > 0 ? parseFloat(row.amount) : 1);
+		try
+		{
+			const ents = await get(`/stock/products/${p.id}/entries`);
+			const elsewhere = ents.filter((e) => e.location_id != S.ui.transfer && e.amount > 0);
+			const available = elsewhere.reduce((s, e) => s + (parseFloat(e.amount) || 0), 0);
+			if (available <= 0) return fail(`No stock found outside of ${to.name}.`, code);
+			const from = elsewhere[0] ? elsewhere[0].location_id : p.location_id;
+			const there = elsewhere.filter((e) => e.location_id == from).reduce((s, e) => s + (parseFloat(e.amount) || 0), 0);
+			const amount = Math.min(want, there || available);
+			const log = await post(`/stock/products/${p.id}/transfer`, { amount, location_id_from: parseInt(from, 10), location_id_to: parseInt(S.ui.transfer, 10) });
+			const after = await get(`/stock/products/${p.id}`).catch(() => null);
+			showResult({ mode: 'purchase', transfer: true, p, amount, code, time: now(), tid: Array.isArray(log) && log[0] ? log[0].transaction_id : null,
+				stock: after ? parseFloat(after.stock_amount) || 0 : 0, message: 'Transferred!',
+				transferText: `${nf.format(amount)} unit${amount === 1 ? '' : 's'} of ${p.name} transferred from ${(loc(from) || {}).name || '?'} to ${to.name}` });
+			buzz(200);
+			flutter();
+			loadStock().catch(() => {});
+		}
+		catch (e)
+		{
+			if (e.status === 405) return fail('Transfer not allowed (Parent Product). Check settings.', code);
+			fail(e.status === 400 ? `Grocy refused the transfer: ${e.message}` : `Transfer failed: ${e.status ? 'HTTP ' + e.status : e.message}`, code, { server: isServerError(e) });
+		}
+	}
+
+	// ---------------------------------------------------------------- product photo prompt
+
+	async function photoPrompt(r)
+	{
+		const p = r.p;
+		// New produce gets its emoji as a picture
+		if (p.picture_file_name || asked.has(String(p.id)) || r.localPicture || (r.newly && r.produce)) return;
+		// A source's picture is on its way
+		if (S.ui.pictureComing == p.id) return;
+		asked.add(String(p.id));
+		const choice = await prompt(() => dialog(`
+			<div class="dlg-icon">${icon('camera')}</div>
+			<h3>Add a picture?</h3>
+			<p>${esc(r.newly ? `${p.name} is new, and no source had a picture of it. Take one or choose one, and Basil adds it in Grocy.` : `${p.name} has no picture in Grocy yet. Take one or choose one, and Basil adds it.`)}</p>
+			<div class="dlg-btns"><button class="btn" data-dlg="cancel">Skip</button><button class="btn primary" data-dlg="take">${icon('camera')}Take photo</button></div>
+			<button class="btn ghost block" data-dlg="choose">Choose from gallery</button>`));
+		if (!choice) return;
+		addPhoto(r, choice === 'take');
+	}
+
+	async function addPhoto(r, capture)
+	{
+		r = r || S.ui.result;
+		if (!r) return;
+		const file = await choosePhoto(capture);
+		if (!file) return;
+		toast(`Adding the photo to ${r.p.name}`);
+		r.localPicture = URL.createObjectURL(file);
+		paintResult();
+		try
+		{
+			await setProductPicture(r.p.id, file);
+			loadStock().catch(() => {});
+		}
+		catch (e)
+		{
+			toast("Couldn't add the photo: " + e.message, { error: true });
+		}
+	}
+
+	// ---------------------------------------------------------------- leftovers
+
+	async function openLeftovers()
+	{
+		const sheet = openSheet(`
+			<div class="grab"></div>
+			<h2>Leftovers</h2>
+			<div class="field"><label for="lo-name">What is it?</label><input id="lo-name" maxlength="100" placeholder="Chicken curry" autocomplete="off"></div>
+			<div id="lo-recent"></div>
+			<div class="field"><label for="lo-days">Good for <b id="lo-days-n">3 days</b></label><input id="lo-days" type="range" min="1" max="7" value="3"></div>
+			<div class="faint" id="lo-due"></div>
+			<div class="dlg-btns"><button class="btn" data-act="close-sheet">Cancel</button><button class="btn primary" data-act="lo-add">${icon('printer')}Add${labels() ? ' &amp; print label' : ''}</button></div>`);
+		const range = $('#lo-days', sheet);
+		const show = () =>
+		{
+			const n = parseInt(range.value, 10);
+			$('#lo-days-n', sheet).textContent = `${n} day${n === 1 ? '' : 's'}`;
+			$('#lo-due', sheet).textContent = 'Due ' + fmtDay(addDays(today(), n), { weekday: 'short', month: 'short', day: 'numeric' });
+		};
+		range.addEventListener('input', show);
+		show();
+		setTimeout(() => $('#lo-name', sheet).focus(), 50);
+		// "From the last meal": what was planned for the meal that just passed
+		try
+		{
+			const titles = await B.lastMealTitles();
+			const box = $('#lo-recent', sheet);
+			if (box && titles.length) box.innerHTML = `<label class="dlg-label">From the last meal</label><div class="chips">${titles.map((t) => `<button class="chip" data-act="lo-pick" data-name="${esc(t)}">${esc(t)}</button>`).join('')}</div>`;
+		}
+		catch (e) { /* no plan */ }
+	}
+
+	async function addLeftover()
+	{
+		const name0 = ($('#lo-name').value || '').trim();
+		const days = parseInt($('#lo-days').value, 10);
+		if (!name0) return toast('What is it?', { error: true });
+		closeSheet();
+		const due = iso(addDays(today(), days));
+		const dueText = fmtDay(addDays(today(), days), { weekday: 'short', month: 'short', day: 'numeric' });
+		try
+		{
+			const names = new Set(S.data.products.map((p) => p.name.toLowerCase()));
+			let name = name0;
+			if (names.has(name.toLowerCase()))
+			{
+				const base = `${name0} (${fmtDay(today())})`;
+				name = base;
+				for (let i = 2; names.has(name.toLowerCase()) && i < 100; i++) name = `${base} ${i}`;
+			}
+			const fridge = S.data.locations.find((l) => /fridge|refrigerator/i.test(l.name)) || S.data.locations[0];
+			const serving = S.data.qus.find((q) => /^serving$/i.test(q.name)) || S.data.qus[0];
+			const id = await B.createProduct({ name, location_id: fridge && fridge.id, qu_id: serving && serving.id });
+			await put(`/objects/products/${id}`, { due_type: 2, default_best_before_days: days }).catch(() => {});
+			const body = { amount: 1, best_before_date: due, transaction_type: 'purchase', location_id: fridge && fridge.id, note: 'Leftover' };
+			try { await post(`/stock/products/${id}/add`, body); }
+			catch (e)
+			{
+				delete body.note;
+				try { await post(`/stock/products/${id}/add`, body); }
+				catch (e2) { await del(`/objects/products/${id}`).catch(() => {}); throw e2; }
+			}
+			await B.ensureUserfields();
+			await put(`/userfields/products/${id}`, { leftover: '1' }).catch(() => {});
+			let printed = false;
+			if (labels())
+			{
+				try
+				{
+					const ents = await get(`/stock/products/${id}/entries`);
+					if (ents[0]) { await printEntry(ents[0].id); printed = true; }
+				}
+				catch (e) { /* no label */ }
+			}
+			toast(`Added ${name}, due ${dueText}` + (labels() ? (printed ? ' · label printing' : ' · the label didn’t print') : ''));
+			await loadStock();
+			renderView();
+		}
+		catch (e)
+		{
+			toast("Couldn't add the leftovers: " + e.message, { error: true });
+		}
+	}
+
+	// ---------------------------------------------------------------- events
+
+	B.views.scan = renderScan;
+
+	Object.assign(actions, {
+		'scan-mode': (el) => { S.ui.scanMode = el.dataset.id; S.ui.result = null; buzz(10); renderView(); },
+		'cam-start': () => startLiveCam(),
+		'result-close': () => { if (S.ui.link) cancelLink(); else { S.ui.result = null; paintResult(); } },
+		'r-qty': () => changeQty(),
+		'r-print': () => S.ui.result && printPurchase(S.ui.result),
+		'r-open': () => openAfterPurchase(),
+		'r-link': () => startLink(),
+		'r-undo': () => undoResult(S.ui.result),
+		'r-shop': () => shopFromResult(),
+		'r-block': () => blockFromResult(),
+		'r-photo': () => addPhoto(S.ui.result, !matchMedia('(pointer: fine)').matches),
+		'link-cancel': () => cancelLink(),
+		'scan-undo': (el) => undoResult(S.ui.scans.find((x) => String(x.tid) === el.dataset.id)),
+		transfer: () => startTransfer(),
+		'transfer-end': () => endTransfer(),
+		leftovers: () => openLeftovers(),
+		'lo-pick': (el) => { const i = $('#lo-name'); i.value = el.dataset.name; i.focus(); },
+		'lo-add': () => addLeftover(),
+		produce: () => B.openProduce({ mode: S.ui.transfer ? 'transfer' : mode().id })
+	});
+
+	document.addEventListener('keydown', (e) =>
+	{
+		if (e.target.id === 'scan-input' && e.key === 'Enter')
+		{
+			const code = e.target.value;
+			e.target.value = '';
+			doScan(code, { again: true });
+		}
+	});
+
+	// Keep a hardware (keyboard wedge) scanner's input landing in the scan field
+	document.addEventListener('keydown', (e) =>
+	{
+		if (S.route !== 'scan' || $('.sheet.open') || $('.dlg-scrim')) return;
+		const input = $('#scan-input');
+		if (input && document.activeElement !== input && /^[\w-]$/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName))
+		{
+			input.focus();
+		}
+	}, true);
+
+	B.on('leave', (prev, next) => { if (next !== 'scan' && liveCam) liveCam.stop('left'); });
+	B.on('route', () => resumeLiveCam());
+	B.on('hidden', () => { if (liveCam) liveCam.stop('hidden'); });
+	B.on('visible', () => resumeLiveCam());
+
+	Object.assign(B, { productByBarcode, doScan, startLiveCam, resumeLiveCam, addPhoto, shelfLife, deviceLoc, scanMode: mode, MODES });
+})(window.Basil);

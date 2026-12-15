@@ -11,6 +11,10 @@
 #   and each browser connects with its own API key. Never put a key in the container
 #   itself: anyone who could reach the port would then be signed in to Grocy.
 #   GROCY_PUBLIC_URL is where "Open Grocy" links go (default: GROCY_URL).
+#
+# Both: /ext/upcitemdb/ passes barcode lookups on to UPCitemdb, which browsers can't call
+# themselves. The add-on also passes /gemini/ on to Google's Gemini API with the key from its
+# options, when one is set.
 set -eu
 
 WWW=/usr/share/basil
@@ -29,12 +33,14 @@ if [ -f "$OPTIONS" ]; then
 	GROCY_URL=$(jq -r '.grocy_url // ""' "$OPTIONS")
 	API_KEY=$(jq -r '.grocy_api_key // ""' "$OPTIONS")
 	GROCY_LINK=$(jq -r '.grocy_link // ""' "$OPTIONS")
+	GEMINI_KEY=$(jq -r '.gemini_api_key // ""' "$OPTIONS")
 	LISTEN=8099
 else
 	MODE=container
 	GROCY_URL=${GROCY_URL:-}
 	API_KEY=
 	GROCY_LINK=${GROCY_PUBLIC_URL:-$GROCY_URL}
+	GEMINI_KEY=
 	LISTEN=${PORT:-80}
 fi
 GROCY_URL=${GROCY_URL%/}
@@ -53,23 +59,30 @@ if [ -n "$API_KEY" ] && ! valid_key "$API_KEY"; then
 	log "The Grocy API key has characters an API key can't have; ignoring it."
 	API_KEY=
 fi
+if [ -n "$GEMINI_KEY" ] && ! valid_key "$GEMINI_KEY"; then
+	log "The Gemini API key has characters an API key can't have; ignoring it."
+	GEMINI_KEY=
+fi
+GEMINI=false
+[ -n "$GEMINI_KEY" ] && GEMINI=true
 
 # ---- config.js: how the app reaches Grocy
 if [ "$MODE" = addon ]; then
 	[ -n "$GROCY_URL" ] || log "Set 'Grocy URL' in the add-on's Configuration tab."
 	[ -n "$API_KEY" ] || log "Set 'Grocy API key' in the add-on's Configuration tab."
-	CONFIG=$(jq -nc --arg link "$GROCY_LINK" '{proxied: true, grocyUrl: $link}')
+	CONFIG=$(jq -nc --arg link "$GROCY_LINK" --argjson gemini "$GEMINI" '{proxied: true, grocyUrl: $link, extBase: "ext/", gemini: $gemini}')
 elif [ -n "$GROCY_URL" ]; then
-	CONFIG=$(jq -nc --arg link "$GROCY_LINK" '{standalone: true, apiBase: "api", grocyUrl: $link}')
+	CONFIG=$(jq -nc --arg link "$GROCY_LINK" '{standalone: true, apiBase: "api", grocyUrl: $link, extBase: "ext/"}')
 else
-	CONFIG='{"standalone": true}'
+	CONFIG='{"standalone": true, "extBase": "ext/"}'
 fi
 printf '// Written by basil-start (%s mode)\nwindow.BasilConfig = %s;\n' "$MODE" "$CONFIG" > "$WWW/config.js"
 
 # Give the app's files new addresses whenever they change, so an update reaches browsers
 # even through caches that ignore Basil's no-cache header (Cloudflare holds .js and .css
 # for hours by default)
-for f in config.js app.js basil.css; do
+for f in $(grep -oE '(src|href)="[A-Za-z0-9_.-]+\.(js|css)(\?v=[0-9a-f]*)?"' "$WWW/index.html" | sed -E 's/^[a-z]+="([^"?]+).*/\1/' | sort -u); do
+	[ -f "$WWW/$f" ] || continue
 	v=$(md5sum "$WWW/$f" | cut -c1-10)
 	sed -i -E "s#\"$f(\?v=[0-9a-f]*)?\"#\"$f?v=$v\"#" "$WWW/index.html"
 done
@@ -81,18 +94,17 @@ if [ "$MODE" = addon ]; then
 	ACCESS="allow 172.30.32.2; deny all;"
 fi
 
+# Names are resolved per request, so Basil starts even while Grocy (or the internet) is down
+RESOLVER=$(awk '/^nameserver/ { print $2; exit }' /etc/resolv.conf)
+case "$RESOLVER" in *:*) RESOLVER="[$RESOLVER]" ;; esac
+
 API_BLOCK=""
 if [ -n "$GROCY_URL" ]; then
-	# Resolve Grocy's name per request, so Basil starts even while Grocy is down
-	RESOLVER=$(awk '/^nameserver/ { print $2; exit }' /etc/resolv.conf)
-	case "$RESOLVER" in *:*) RESOLVER="[$RESOLVER]" ;; esac
 	KEY_HEADER=""
 	if [ "$MODE" = addon ]; then
 		KEY_HEADER="proxy_set_header GROCY-API-KEY \"$API_KEY\";"
 	fi
 	API_BLOCK="
-	resolver ${RESOLVER:-127.0.0.11} valid=30s ipv6=off;
-
 	location /api/ {
 		set \$grocy $GROCY_URL;
 		proxy_pass \$grocy;
@@ -105,6 +117,21 @@ if [ -n "$GROCY_URL" ]; then
 		proxy_ssl_server_name on;
 		proxy_ssl_verify off;
 		proxy_read_timeout 120s;
+	}"
+fi
+
+GEMINI_BLOCK=""
+if [ "$GEMINI" = true ]; then
+	GEMINI_BLOCK="
+	location /gemini/ {
+		set \$gemini https://generativelanguage.googleapis.com;
+		rewrite ^/gemini/(.*)\$ /\$1 break;
+		proxy_pass \$gemini;
+		proxy_set_header Host generativelanguage.googleapis.com;
+		proxy_set_header Cookie \"\";
+		proxy_set_header x-goog-api-key \"$GEMINI_KEY\";
+		proxy_ssl_server_name on;
+		proxy_read_timeout 150s;
 	}"
 fi
 
@@ -145,7 +172,22 @@ server {
 	location /assets/ {
 		expires 7d;
 	}
+
+	resolver ${RESOLVER:-127.0.0.11} valid=30s ipv6=off;
+
+	# Barcode lookups for browsers: UPCitemdb sends no CORS headers
+	location /ext/upcitemdb/ {
+		limit_except GET { deny all; }
+		set \$upc https://api.upcitemdb.com;
+		rewrite ^/ext/upcitemdb/(.*)\$ /prod/trial/\$1 break;
+		proxy_pass \$upc;
+		proxy_set_header Host api.upcitemdb.com;
+		proxy_set_header Cookie \"\";
+		proxy_ssl_server_name on;
+		proxy_read_timeout 15s;
+	}
 $API_BLOCK
+$GEMINI_BLOCK
 }
 }
 NGINX

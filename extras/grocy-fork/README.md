@@ -3,7 +3,8 @@
 Basil Web doesn't need this: it runs standalone against stock Grocy. This is for when you run your own Grocy
 fork and want Basil Web at `/basil` behind Grocy's normal login (no API key).
 
-1. Copy `app.js`, `basil.css` and the `assets/` folder from `basil/www/` to the fork's `public/basil-ui/`.
+1. Copy the `.js` files (all but `config.js` and `mock.js`), `basil.css` and the `assets/` folder from
+   `basil/www/` to the fork's `public/basil-ui/`.
 2. Copy `basil.blade.php` to the fork's `views/`. It injects Grocy's settings as `window.BasilConfig`.
 3. In `routes.php`, inside the first route group:
 

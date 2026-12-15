@@ -12,17 +12,33 @@ unmodified Grocy server, and installs as a Home Assistant add-on next to the Gro
 
 ## ✨ What's in it
 
-* **Scan:** purchase, consume or open by barcode or Grocycode, with Undo. Read codes with the camera (in any current
+* **Scan:** purchase, consume or open by barcode or Grocycode. Read codes with the camera (in any current
   browser, over https), or with a USB or Bluetooth scanner in keyboard mode, with no setup.
-  The stock search can scan too, to open a product.
-* **Stock:** search, location tiles, filters (in stock / all, due soon, low stock, product group), and cards with
-  *Opened*, *Low stock* and *Overdue* / *Expired* tags plus a due-date bar. Tap a product for its quick sheet:
-  **Open**, **Shop**, **Code**, **Spoiled**, − / + and **Edit product**.
-* **Plan:** the week's meal plan with Grocy's sections and **Done** marks. **What can I make?** lists recipes
-  Grocy says you can cook from stock, using what's due soonest first.
-* **Shop:** the shopping list grouped by product group: tick off, remove (with undo), **Add item**,
-  **Add low stock**, **Clear done**, plus **Low stock** and **Expiring soon** sections.
-* **More:** links to everything else in Grocy (recipes, chores, tasks, batteries, settings).
+  * Unknown barcodes are looked up in Grocy, or in Open Food Facts, Open Products Facts and UPCitemdb, and
+    the product is created with its picture.
+  * Purchases honour multipack barcodes, a product group's due-date rule (ask, estimate or none), this
+    device's location, Do Not Buy, and auto-printed labels.
+  * The result card counts down and offers **Undo**, **×N** quantity, **Print**, **Open** and **Link** (a
+    multipack to its single item); consumes offer **Shop** and **Block** (Do Not Buy).
+  * **Transfer mode** moves everything scanned to one location. **Leftovers** makes a short-lived product
+    with a label, and deletes it once it's eaten. **Produce** picks fruit and vegetables by name or PLU code.
+  * Sounds, vibration, and a **Scan only** mode for a dedicated scanning device.
+* **Stock:** search with suggestions (locations, groups, products), location tiles, filters (in stock / all,
+  due soon, low stock, product group), four sorts, and cards with tags and a lifespan bar. Tap a product for
+  its sheet: **Print**, **Open** (choosing which), **Shop**, **Code**, **Spoiled**, batches you can redate or
+  move, − / + per location, and **Edit product** (name, location, group, low-stock alert, due dates, freezing,
+  notes, photo, delete).
+* **Stock audit:** swipe through what Grocy thinks is on the shelves, *still here* or *gone*, then remove what's
+  gone in one go.
+* **Plan:** a rolling seven days of Grocy's meal plan with sections and times, **Done** marks, instructions,
+  pictures, and a menu to move or delete a meal. Leftovers to eat and yesterday's unfinished meals show up
+  on top. **What can I make?** lists Grocy recipes you can cook from stock; with Gemini it suggests meals from
+  what's expiring, with pictures, and plans them.
+* **Shop:** the shopping list grouped by product group: tick off, remove (with undo), **Add item** (a product,
+  produce or a note), **Notes**, **Add low stock**, **Clear done**, plus **Low stock** and **Expiring soon**.
+* **Gemini (optional):** fills in new products (location, group, shelf life, price, a parent product), estimates
+  due dates, and suggests meals. Use your own key in the browser, or set it in the add-on.
+* **Settings:** scanning, stock, meal sections, locations and product groups, Gemini, and Grocy.
 * Dark plum and light themes. A bottom tab bar on phones, a sidebar on wider screens.
 
 ## 🛠 Installing
@@ -58,6 +74,9 @@ container has no login in front of it, so it never holds a key itself.
 | `GROCY_URL` | *(none)* | Grocy's address as the container sees it. Without it, browsers ask for a Grocy URL and call Grocy directly. |
 | `GROCY_PUBLIC_URL` | `GROCY_URL` | Where "Open Grocy" links go, as browsers see it |
 | `PORT` | `80` | Port inside the container |
+
+The container also passes barcode lookups through to UPCitemdb (`/ext/upcitemdb/`), which browsers can't
+call directly.
 
 ### Plain files
 
@@ -99,43 +118,27 @@ for Android scans, instead of typing the URL and key.
 | `repository.yaml` | Makes this repository a Home Assistant add-on repository |
 | `basil/` | The add-on and Docker image: `config.yaml`, `Dockerfile`, `DOCS.md`, `rootfs/` |
 | `basil/rootfs/usr/local/bin/basil-start` | Start script: picks add-on or container mode, writes nginx's site and `config.js` |
-| `basil/www/` | The web app: `index.html`, `app.js`, `basil.css`, `config.js`, `assets/`, `manifest.webmanifest` |
+| `basil/www/` | The web app: `index.html`, `basil.css`, `config.js`, `assets/`, `manifest.webmanifest`, and one script per part: `app.js` (core), `camera.js`, `lookup.js`, `stock.js`, `audit.js`, `shop.js`, `scan.js`, `produce.js`, `plan.js`, `ai.js`, `ideas.js`, `settings.js` |
 | `basil/www/demo.html`, `mock.js` | Demo with fake data |
 | `extras/grocy-fork/` | Optional: serve it from a Grocy fork |
 
 ## 📱 Compared with Basil for Android
 
-| | Android | Web |
-|---|:---:|:---:|
-| Purchase / consume / open by barcode, with undo | ✅ | ✅ |
-| USB and Bluetooth scanners (keyboard mode) | ✅ | ✅ |
-| Camera scanning | ✅ | ✅ over https |
-| PDA scanners (OS broadcast), volume-key trigger | ✅ | ❌ (Android only) |
-| Due-date prompt when a product needs one | ✅ | ❌ uses the product's default |
-| Result card actions: Quantity, Print, Link multipack | ✅ | ❌ |
-| Transfer mode | ✅ | ❌ |
-| Unknown barcodes: Open Food Facts / UPCitemdb lookup, create product, take photo | ✅ | ❌ links to Grocy |
-| Produce by PLU code | ✅ | ❌ |
-| Stock: search, location tiles, filters, tags, due bar | ✅ | ✅ |
-| Quick card: Open, Shop, Code, − / +, Edit | ✅ | ✅ |
-| Quick card: Print label | ✅ | ❌ |
-| Stock audit (swipe still here / gone) | ✅ | ❌ |
-| Meal plan week with Done marks | ✅ | ✅ |
-| Drag meals between periods | ✅ | ❌ |
-| What can I make? | ✅ Gemini ideas, pictures | ✅ Grocy recipes you can cook |
-| Shopping list: groups, add, add low stock, clear done, low stock / expiring | ✅ | ✅ |
-| Notifications (low stock, expiring) | ✅ | ❌ |
-| Haptics | ✅ | ✅ where the browser supports it |
-| Scan sounds | ✅ | ❌ |
-| Gemini suggestions (price, due date, location) | ✅ | ❌ |
-| Connect by QR code | ✅ scan | ✅ paste the QR text |
-| Settings screen | ✅ | ❌ uses Grocy's settings |
-| Dark plum theme | ✅ | ✅ plus a light theme |
-| Desktop layout | | ✅ |
+Basil Web does what Basil for Android does, with these differences:
+
+| Basil for Android | Basil Web |
+|---|---|
+| PDA scanners (OS broadcast) and the volume-key trigger | Not possible in a browser. USB and Bluetooth scanners in keyboard mode work. |
+| Low-stock and expiry notifications | Not possible without a server pushing them. Low stock shows on Shop and Stock. |
+| Kiosk features (keep the screen on, lock to the app) | Left to the browser or device. **Scan only** gives the single-screen layout. |
+| Drag a meal to another day | The meal's menu has **Change day or meal**. |
+| The Gemini key in the app | Kept in the browser, or in the add-on's configuration so no browser holds it. |
+| | Extras: **Undo** on bookings, **Spoiled**, a **Due soon** filter, more than one shopping list, a light theme and a desktop layout. |
 
 ## 📄 License
 
 MIT. Plus Jakarta Sans and JetBrains Mono are under the SIL Open Font License 1.1
 (`basil/www/assets/fonts/PlusJakartaSans-OFL.txt`). The Basil logo and icons are from Basil for Android.
-The camera's barcode reader is [zxing-wasm](https://github.com/Sec-ant/zxing-wasm) 3.1.9 (MIT,
+The camera's barcode reader and the QR code writer are [zxing-wasm](https://github.com/Sec-ant/zxing-wasm) 3.1.9 (MIT,
 `basil/www/assets/zxing-3.1.9/LICENSE.txt`), built on [zxing-cpp](https://github.com/zxing-cpp/zxing-cpp) (Apache 2.0).
+The scan sounds are from Kenney's *Interface Sounds* (CC0). PLU codes are from the IFPS list, as in Basil for Android.

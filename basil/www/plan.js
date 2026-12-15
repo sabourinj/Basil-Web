@@ -1,0 +1,465 @@
+/* Basil Web: the Plan tab. Seven days from today, as in Basil for Android. Loaded after app.js
+ * (the shared core, Basil) and stock.js. */
+(function (B)
+{
+	'use strict';
+	const { C, S, LINKS, U, get, post, put, del, esc, $, nf, b64, icon, thumb, recipeThumb, imgTag, iso, parseDay, today, addDays, daysUntil, fmtDay,
+		amountText, quName, topbar, renderView, openSheet, closeSheet, toast, actions, confirmDialog, dialog, viewPhoto, flagged, ufv, aiReady } = B;
+
+	// ---------------------------------------------------------------- loading
+
+	const start = () => addDays(today(), (S.ui.weekOffset || 0) * 7);
+
+	async function loadPlan()
+	{
+		const s = start();
+		const [plan, recipes, sections, fulfillment] = await Promise.all([
+			get(`/objects/meal_plan?query[]=day>=${iso(addDays(s, -1))}&query[]=day<=${iso(addDays(s, 6))}`),
+			get('/objects/recipes'),
+			get('/objects/meal_plan_sections'),
+			get('/recipes/fulfillment').catch(() => [])
+		]);
+		S.data.mealplan = plan;
+		S.data.recipes = recipes;
+		S.data.sections = sections.sort((a, b) => (a.sort_number || 0) - (b.sort_number || 0) || a.id - b.id);
+		S.data.fulfillment = fulfillment;
+		S.data.planFor = iso(s);
+	}
+	B.loaders.push(() => (S.route === 'plan' ? loadPlan() : Promise.resolve()));
+
+	// ---------------------------------------------------------------- meal times
+
+	// "18:00", "6:30 pm" and "7pm" are times; a bare "7" isn't
+	function parseMealTime(text)
+	{
+		const m = /(\d{1,2})(?::(\d{2}))?\s*([ap])?\.?m?\b/i.exec(String(text || ''));
+		if (!m || (m[2] == null && !m[3])) return null;
+		let h = parseInt(m[1], 10);
+		const min = m[2] ? parseInt(m[2], 10) : 0;
+		const ap = (m[3] || '').toLowerCase();
+		if (ap === 'p' && h < 12) h += 12;
+		if (ap === 'a' && h === 12) h = 0;
+		if (h > 23 || min > 59) return null;
+		return h * 60 + min;
+	}
+
+	const named = () => S.data.sections.filter((s) => s.id != -1 && (s.name || '').trim());
+	const sectionOf = (id) => S.data.sections.find((s) => s.id == id);
+	const nowMinutes = () => { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); };
+
+	function sectionPassed(day, section)
+	{
+		const diff = daysUntil(day);
+		if (diff < 0) return true;
+		if (diff > 0 || !section) return false;
+		const t = parseMealTime(section.time_info);
+		return t != null && t <= nowMinutes();
+	}
+
+	const entriesOn = (day) => S.data.mealplan.filter((m) => m.day.slice(0, 10) === day);
+	const inSection = (m, sec) => (sec ? m.section_id == sec.id : !m.section_id || !sectionOf(m.section_id) || !(sectionOf(m.section_id).name || '').trim());
+
+	// Empty (day, meal) slots from now on: where the leftovers and ideas cards go
+	function openMeals(limit)
+	{
+		const out = [];
+		const s = start();
+		for (let i = 0; i < 7 && out.length < limit; i++)
+		{
+			const day = iso(addDays(s, i));
+			if (daysUntil(day) < 0) continue;
+			const es = entriesOn(day);
+			if (!named().length)
+			{
+				if (!es.length) out.push({ day, section: null });
+				continue;
+			}
+			for (const sec of named())
+			{
+				if (out.length >= limit) break;
+				if (!es.some((m) => m.section_id == sec.id) && !sectionPassed(day, sec)) out.push({ day, section: sec });
+			}
+		}
+		return out;
+	}
+
+	// ---------------------------------------------------------------- entries
+
+	const recipe = (id) => S.data.recipes.find((r) => r.id == id);
+
+	function entryInfo(m)
+	{
+		if (m.type === 'recipe')
+		{
+			const r = recipe(m.recipe_id);
+			if (!r) return null;
+			const n = parseFloat(m.recipe_servings || r.base_servings || 1);
+			const f = S.data.fulfillment.find((x) => x.recipe_id == r.id);
+			return { title: r.name || `Recipe #${r.id}`, sub: `${nf.format(n)} serving${n === 1 ? '' : 's'}`, th: recipeThumb(r, 'sm'), path: r.picture_file_name ? '/files/recipepictures/' + b64(r.picture_file_name) + '?force_serve_as=picture&best_fit_width=256' : '', fulfil: f };
+		}
+		if (m.type === 'product')
+		{
+			const p = S.data.productsById.get(String(m.product_id));
+			if (!p) return null;
+			return { title: p.name, sub: amountText(parseFloat(m.product_amount) || 1, m.product_qu_id || p.qu_id_stock), th: thumb(p, 104, 'sm'), path: '' };
+		}
+		const note = (m.note || '').trim();
+		if (!note) return null;
+		const pic = ufv(m, 'picture');
+		const path = pic ? '/files/userfiles/' + pic + '?force_serve_as=picture&best_fit_width=256&best_fit_height=256' : '';
+		return { title: note, note: true, th: pic ? `<div class="thumb sm">${imgTag(path)}</div>` : `<div class="thumb sm">${icon('note')}</div>`, path, instructions: ufv(m, 'instructions'), ai: flagged(m, 'ai_generated') };
+	}
+
+	function mealCard(m, faded)
+	{
+		const info = entryInfo(m);
+		if (!info) return '';
+		let chip = '';
+		if (m.done == 1) chip = '<span class="tag green">Done</span>';
+		else if (info.fulfil) chip = info.fulfil.missing_products_count > 0 ? `<span class="tag amber">Missing ${info.fulfil.missing_products_count}</span>` : '<span class="tag green">In stock</span>';
+		const open = S.ui.openMeal === m.id;
+		return `
+			<div class="card meal ${m.done == 1 ? 'done' : ''} ${faded ? 'faded' : ''}" ${info.instructions ? `data-act="meal-expand" data-id="${m.id}"` : ''}>
+				${info.path ? `<span data-act="photo" data-path="${esc(info.path)}">${info.th}</span>` : info.th}
+				<div class="body">
+					<div class="title ${info.note ? 'note' : ''}">${esc(info.title)}</div>
+					${info.sub ? `<div class="muted">${esc(info.sub)}</div>` : ''}
+					${chip}
+					${info.instructions ? `<div class="faint more">${open ? 'Hide instructions ▴' : 'Instructions ▾'}</div>${open ? `<div class="instructions">${esc(info.instructions)}</div>` : ''}` : ''}
+				</div>
+				${info.ai ? `<span class="ai-mark" title="From Gemini">${icon('sparkle')}</span>` : ''}
+				<button class="icon-btn" data-act="meal-menu" data-id="${m.id}" title="More">${icon('dots')}</button>
+			</div>`;
+	}
+
+	// ---------------------------------------------------------------- Plan view
+
+	function renderPlan(v)
+	{
+		const s = start();
+		const off = S.ui.weekOffset || 0;
+		const titleText = off === 0 ? 'Next 7 days' : off === -1 ? 'Last 7 days' : off === 1 ? 'The 7 days after' : 'From ' + fmtDay(s, { weekday: 'short', month: 'short', day: 'numeric' });
+		const end = addDays(s, 6);
+		const range = s.getMonth() === end.getMonth() ? `${fmtDay(s)} – ${end.getDate()}` : `${fmtDay(s)} – ${fmtDay(end)}`;
+
+		// Leftovers still good, and the next open meals to put them and ideas in
+		const slots = off === 0 ? openMeals(2) : [];
+		const planned = new Set(S.data.mealplan.map((m) => (entryInfo(m) || {}).title).filter(Boolean).map((t) => t.toLowerCase()));
+		const leftovers = slots.length ? leftoversFor(slots[0].day).filter((x) => !planned.has(x.p.name.toLowerCase())) : [];
+		const place = new Map();
+		const put2 = (slot, html) => { const k = slot.day + '|' + (slot.section ? slot.section.id : ''); place.set(k, (place.get(k) || '') + html); };
+		if (slots.length)
+		{
+			if (leftovers.length)
+			{
+				put2(slots[0], leftoversCard(leftovers, slots[0]));
+				put2(slots[1] || slots[0], ideasCard(slots[1] || slots[0]));
+			}
+			else put2(slots[0], ideasCard(slots[0]));
+		}
+
+		const yesterday = off === 0 ? entriesOn(iso(addDays(today(), -1))).filter((m) => m.done != 1 && entryInfo(m)) : [];
+		let any = false;
+		const days = Array.from({ length: 7 }, (_, i) => iso(addDays(s, i))).map((day) =>
+		{
+			const es = entriesOn(day);
+			if (es.length) any = true;
+			const diff = daysUntil(day);
+			const d = parseDay(day);
+			const name = diff === 0 ? 'Today' : diff === 1 ? 'Tomorrow' : diff === -1 ? 'Yesterday' : d.toLocaleDateString(C.locale, { weekday: 'long' });
+			const sub = diff >= -1 && diff <= 1 ? d.toLocaleDateString(C.locale, { weekday: 'short', month: 'short', day: 'numeric' }) : fmtDay(d);
+			let body = '';
+			const loose = es.filter((m) => inSection(m, null)).sort((a, b) => a.id - b.id);
+			body += loose.map((m) => mealCard(m, diff < 0)).join('');
+			for (const sec of named())
+			{
+				const k = day + '|' + sec.id;
+				const mine = es.filter((m) => m.section_id == sec.id).sort((a, b) => a.id - b.id);
+				if (!mine.length && !place.has(k)) continue;
+				const faded = sectionPassed(day, sec);
+				body += `<div class="section-time ${faded ? 'faded' : ''}">${esc([sec.name, sec.time_info].filter((x) => (x || '').trim()).join(' · '))}</div>`;
+				body += mine.map((m) => mealCard(m, faded)).join('');
+				if (place.has(k)) body += place.get(k);
+			}
+			if (place.has(day + '|')) body += place.get(day + '|');
+			return `
+				<div class="daycol ${diff === 0 ? 'today' : ''} ${diff < 0 ? 'faded' : ''}">
+					<div class="day ${body ? '' : 'empty-day'} ${diff === 0 ? 'today' : ''}"><b>${esc(name)}</b><span>${esc(sub)}${body ? '' : ' · Nothing planned'}</span></div>
+					<div class="stack">${body}</div>
+				</div>`;
+		}).join('');
+
+		v.innerHTML = `
+			${topbar('Plan', LINKS ? `<a class="icon-btn" href="${U('/mealplan')}" title="Edit the meal plan in Grocy">${icon('external')}</a>` : '')}
+			<div class="week-nav" id="week-nav">
+				<button class="icon-btn" data-act="week" data-id="-1" title="Previous 7 days">${icon('chevL')}</button>
+				<button class="label" data-act="week-today" ${off ? '' : 'disabled'}><b>${esc(titleText)}</b><span>${esc(range)}${off ? ' · tap for today' : ''}</span></button>
+				<button class="icon-btn" data-act="week" data-id="1" title="Next 7 days">${icon('chevR')}</button>
+			</div>
+			${yesterday.length ? `
+			<div class="card yesterday">
+				<b>Yesterday · not marked done</b>
+				${yesterday.map((m) => `<div class="row"><span>${esc(entryInfo(m).title)}</span><button class="btn" data-act="meal-done" data-id="${m.id}">${icon('check')}Done</button></div>`).join('')}
+			</div>` : ''}
+			${!any && !place.size ? `<div class="empty">${icon('utensils')}<div>Nothing planned for these 7 days. Plan meals here or in Grocy's meal planner.</div></div>` : ''}
+			<div class="week-grid" id="week-grid">${days}</div>
+			${S.ui.makeOpen ? '' : ''}`;
+		attachSwipe($('#week-grid'));
+	}
+
+	// Change week by swiping sideways on a touch screen
+	function attachSwipe(el)
+	{
+		if (!el) return;
+		let x0 = null, y0 = 0;
+		el.addEventListener('touchstart', (e) => { if (e.touches.length === 1 && !$('.sheet.open')) { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; } }, { passive: true });
+		el.addEventListener('touchend', (e) =>
+		{
+			if (x0 == null) return;
+			const dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0;
+			x0 = null;
+			if (Math.abs(dx) > el.offsetWidth * 0.2 && Math.abs(dx) > Math.abs(dy) * 1.5) changeWeek(dx < 0 ? 1 : -1);
+		});
+	}
+
+	async function changeWeek(n)
+	{
+		S.ui.weekOffset = n === 0 ? 0 : (S.ui.weekOffset || 0) + n;
+		await loadPlan().catch((e) => toast(e.message, { error: true }));
+		renderView();
+	}
+
+	// ---------------------------------------------------------------- leftovers to eat
+
+	function leftoversFor(day)
+	{
+		return B.productRows().filter((r) => r.amount > 0 && flagged(r.p, 'leftover'))
+			.filter((r) => !r.dueDate || r.dueDate.slice(0, 10) >= day)
+			.sort((a, b) => (a.dueDate || '9').localeCompare(b.dueDate || '9') || a.p.name.localeCompare(b.p.name));
+	}
+
+	function goodText(r)
+	{
+		if (!r.dueDate) return 'Good to eat';
+		const d = daysUntil(r.dueDate);
+		return d <= 0 ? 'Good through today' : d === 1 ? 'Good through tomorrow' : 'Good until ' + fmtDay(parseDay(r.dueDate), { weekday: 'short', month: 'short', day: 'numeric' });
+	}
+
+	function leftoversCard(list, slot)
+	{
+		return `
+			<div class="card leftovers">
+				<div class="card-head">${icon('takeout')}<b>Leftovers to eat</b></div>
+				${list.map((r) => `<div class="row">${thumb(r.p, 104, 'sm')}<span><b>${esc(r.p.name)}</b><small>${esc(goodText(r))}</small></span>
+					<button class="btn" data-act="lo-plan" data-id="${r.p.id}" data-day="${slot.day}" data-section="${slot.section ? slot.section.id : ''}">${icon('calendar')}Plan</button></div>`).join('')}
+			</div>`;
+	}
+
+	// The ideas card, from ideas.js (Gemini) when it's there; Grocy's own recipes otherwise
+	function ideasCard(slot)
+	{
+		if (B.ideasCard) return B.ideasCard(slot);
+		return '';
+	}
+
+	// ---------------------------------------------------------------- change day or meal
+
+	function slotPicker(o)
+	{
+		let day = o.day, section = o.section || '';
+		const first = addDays(today(), Math.floor(daysUntil(day) / 7) * 7);
+		let page = first;
+		const secs = named();
+		const label = (d) => (daysUntil(iso(d)) === 0 ? 'Today' : d.toLocaleDateString(C.locale, { weekday: 'short', day: 'numeric' }));
+		return dialog(`
+			<h3>${esc(o.title)}</h3>
+			${o.body ? `<p class="faint">${esc(o.body)}</p>` : ''}
+			<label class="dlg-label">Day</label>
+			<div class="pager"><button class="icon-btn" data-page="-1">${icon('chevL')}</button><b data-range></b><button class="icon-btn" data-page="1">${icon('chevR')}</button></div>
+			<div class="chips" data-days></div>
+			${secs.length ? `<label class="dlg-label">Meal</label><div class="chips">${secs.map((s) => `<button class="chip" data-sec="${s.id}">${esc(s.name)}</button>`).join('')}</div>` : ''}
+			<div class="dlg-btns"><button class="btn" data-dlg="cancel">Cancel</button><button class="btn primary" data-dlg="ok">${esc(o.ok || 'Move')}</button></div>`, (box) =>
+		{
+			const sync = () =>
+			{
+				const end = addDays(page, 6);
+				box.querySelector('[data-range]').textContent = `${fmtDay(page)} – ${fmtDay(end)}`;
+				box.querySelector('[data-days]').innerHTML = Array.from({ length: 7 }, (_, i) => addDays(page, i)).map((d) => `<button class="chip ${iso(d) === day ? 'on' : ''}" data-day="${iso(d)}">${esc(label(d))}</button>`).join('');
+				box.querySelectorAll('[data-sec]').forEach((c) => c.classList.toggle('on', c.dataset.sec == section));
+				box.querySelector('[data-dlg="ok"]').disabled = o.needChange && day === o.day && String(section) === String(o.section || '');
+			};
+			box.addEventListener('click', (e) =>
+			{
+				const p = e.target.closest('[data-page]'), d = e.target.closest('[data-day]'), s = e.target.closest('[data-sec]');
+				if (p) page = addDays(page, 7 * parseInt(p.dataset.page, 10));
+				if (d) day = d.dataset.day;
+				if (s) section = s.dataset.sec;
+				sync();
+			});
+			sync();
+		}).then((r) => (r === 'ok' ? { day, section } : null));
+	}
+
+	const when = (day, section) =>
+	{
+		const d = daysUntil(day);
+		const dayText = d === 0 ? 'today' : d === 1 ? 'tomorrow' : parseDay(day).toLocaleDateString(C.locale, { weekday: 'long' });
+		return section ? `${dayText} ${(sectionOf(section) || {}).name.toLowerCase()}` : dayText;
+	};
+
+	async function mealMenu(id)
+	{
+		const m = S.data.mealplan.find((x) => x.id == id);
+		const info = m && entryInfo(m);
+		if (!info) return;
+		const r = await dialog(`
+			<h3>${esc(info.title)}</h3>
+			<div class="dlg-list">
+				<button class="dlg-item" data-dlg="done"><b>${m.done == 1 ? 'Mark not done' : 'Mark done'}</b></button>
+				<button class="dlg-item" data-dlg="move"><b>Change day or meal</b></button>
+				<button class="dlg-item danger" data-dlg="delete"><b>Delete</b></button>
+			</div>
+			<div class="dlg-btns"><button class="btn" data-dlg="cancel">Cancel</button></div>`);
+		if (r === 'done') return mealToggle(id);
+		if (r === 'move')
+		{
+			const to = await slotPicker({ title: `Move ${info.title}`, day: m.day.slice(0, 10), section: m.section_id, needChange: true });
+			if (!to) return;
+			const body = { day: to.day };
+			if (to.section) body.section_id = parseInt(to.section, 10);
+			try
+			{
+				await put(`/objects/meal_plan/${id}`, body);
+				toast(`Moved ${info.title} to ${fmtDay(parseDay(to.day), { weekday: 'short', month: 'short', day: 'numeric' })}`);
+			}
+			catch (e) { toast(`${info.title}: ${e.message}`, { error: true }); }
+			await loadPlan().catch(() => {});
+			renderView();
+		}
+		if (r === 'delete')
+		{
+			if (!await confirmDialog({ title: `Delete ${info.title}?`, body: 'It comes off the meal plan in Grocy.', ok: 'Delete', danger: true })) return;
+			S.data.mealplan = S.data.mealplan.filter((x) => x.id != id);
+			renderView();
+			try
+			{
+				await del(`/objects/meal_plan/${id}`);
+				toast(`Deleted ${info.title}`);
+			}
+			catch (e) { toast(`${info.title}: ${e.message}`, { error: true }); }
+			await loadPlan().catch(() => {});
+			renderView();
+		}
+	}
+
+	async function mealToggle(id)
+	{
+		const m = S.data.mealplan.find((x) => x.id == id);
+		if (!m) return;
+		const was = m.done;
+		m.done = m.done == 1 ? 0 : 1;
+		renderView();
+		try
+		{
+			await put(`/objects/meal_plan/${id}`, { done: m.done });
+		}
+		catch (e)
+		{
+			m.done = was;
+			toast(`${(entryInfo(m) || {}).title}: ${e.message}`, { error: true });
+		}
+		await loadPlan().catch(() => {});
+		renderView();
+	}
+
+	// Adds a note (a meal idea or leftovers) to the plan, with Basil's userfields where Grocy has them
+	async function addPlanNote(o)
+	{
+		const fields = new Set(await get('/objects/userfields?query[]=entity=meal_plan').then((l) => l.map((f) => f.name)).catch(() => []));
+		const note = fields.has('instructions') || !o.instructions ? o.title : `${o.title}\n\n${o.instructions}`;
+		const body = { day: o.day, type: 'note', note };
+		if (o.section) body.section_id = parseInt(o.section, 10);
+		const r = await post('/objects/meal_plan', body);
+		const id = r && r.created_object_id;
+		const uf = {};
+		if (fields.has('instructions') && o.instructions) uf.instructions = o.instructions;
+		if (fields.has('ai_generated') && o.ai) uf.ai_generated = '1';
+		let pictureSaved = !o.picture;
+		if (fields.has('picture') && o.picture)
+		{
+			try { uf.picture = await B.uploadUserfile(o.picture, o.title); pictureSaved = true; }
+			catch (e) { /* saved without a picture */ }
+		}
+		if (id && Object.keys(uf).length) await put(`/userfields/meal_plan/${id}`, uf).catch(() => {});
+		return { id, pictureSaved };
+	}
+
+	async function planLeftover(el)
+	{
+		const p = S.data.productsById.get(String(el.dataset.id));
+		const r = S.data.rowsById.get(String(el.dataset.id));
+		if (!p) return;
+		const to = await slotPicker({ title: `Plan ${p.name}`, body: r ? goodText(r) : '', day: el.dataset.day, section: el.dataset.section, ok: 'Plan' });
+		if (!to) return;
+		el.disabled = true;
+		try
+		{
+			await addPlanNote({ day: to.day, section: to.section, title: p.name });
+			toast(`Planned ${p.name} for ${when(to.day, to.section)}`);
+		}
+		catch (e) { toast('Failed to add to the meal plan: ' + e.message, { error: true }); }
+		await loadPlan().catch(() => {});
+		renderView();
+	}
+
+	// For the leftovers sheet: the meal that just passed (today's latest, else yesterday's last)
+	async function lastMealTitles()
+	{
+		const t = iso(today()), y = iso(addDays(today(), -1));
+		const [plan, sections, recipes] = await Promise.all([
+			get(`/objects/meal_plan?query[]=day>=${y}&query[]=day<=${t}`),
+			S.data.sections.length ? Promise.resolve(S.data.sections) : get('/objects/meal_plan_sections'),
+			S.data.recipes.length ? Promise.resolve(S.data.recipes) : get('/objects/recipes')
+		]);
+		const old = { mealplan: S.data.mealplan, sections: S.data.sections, recipes: S.data.recipes };
+		Object.assign(S.data, { mealplan: plan, sections: sections.slice().sort((a, b) => (a.sort_number || 0) - (b.sort_number || 0)), recipes });
+		try
+		{
+			const order = [null].concat(named());
+			const pick = (day, test) =>
+			{
+				for (let i = order.length - 1; i >= 0; i--)
+				{
+					const es = entriesOn(day).filter((m) => inSection(m, order[i]));
+					if (es.length && test(order[i], es)) return es;
+				}
+				return null;
+			};
+			const es = pick(t, (sec, list) => (sec && sectionPassed(t, sec)) || (!(sec && parseMealTime(sec.time_info) != null) && list.some((m) => m.done == 1)))
+				|| pick(y, () => true) || [];
+			return [...new Set(es.map((m) => (entryInfo(m) || {}).title).filter(Boolean))];
+		}
+		finally { Object.assign(S.data, old); }
+	}
+
+	B.views.plan = renderPlan;
+
+	Object.assign(actions, {
+		week: (el) => changeWeek(parseInt(el.dataset.id, 10)),
+		'week-today': () => changeWeek(0),
+		'meal-done': (el) => mealToggle(el.dataset.id),
+		'meal-menu': (el) => mealMenu(el.dataset.id),
+		'meal-expand': (el) => { S.ui.openMeal = S.ui.openMeal == el.dataset.id ? null : parseInt(el.dataset.id, 10); renderView(); },
+		'lo-plan': (el) => planLeftover(el)
+	});
+
+	B.on('route', (r, prev) =>
+	{
+		if (r !== 'plan' || !S.loaded) return;
+		// Back on Plan on a later day: start from the new today
+		if (S.data.planFor && S.data.planFor !== iso(start())) S.ui.weekOffset = 0;
+		loadPlan().then(renderView).catch((e) => toast(e.message, { error: true }));
+	});
+
+	Object.assign(B, { loadPlan, parseMealTime, openMeals, named, sectionOf, sectionPassed, entryInfo, addPlanNote, slotPicker, when, lastMealTitles, planStart: start });
+})(window.Basil);

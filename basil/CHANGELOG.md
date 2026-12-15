@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.4.0
+
+Basil Web now does what Basil for Android does.
+
+- **Scan**
+  - Unknown barcodes: looked up in Grocy, or in Open Food Facts, Open Products Facts and UPCitemdb, then created
+    with their picture. Basil asks for a photo of a product that has none.
+  - Purchases use multipack barcodes, the product group's due-date rule (asking for a date when it's *User
+    Entry*), this device's location, Do Not Buy, and auto-printed labels.
+  - The result card counts down and has **Undo**, **×N**, **Print**, **Open** and **Link** (multipacks), or
+    **Shop** and **Block** after a consume.
+  - **Transfer mode**, **Leftovers**, and **Produce** by name or PLU code.
+  - Sounds and vibration, and a **Scan only** mode for a dedicated device.
+- **Stock**
+  - Search suggestions, four sorts, a lifespan bar, and Do Not Buy and opened tags.
+  - The product sheet adds **Print**, choosing which one to **Open**, batches you can redate or move, − / + per
+    location, and the price paid last.
+  - **Edit product** covers location, group, low-stock alert, due dates, freezing, notes and photo, and can delete.
+  - **Stock audit**: swipe through the shelves, then remove what's gone.
+- **Plan**: a rolling seven days, meal times, instructions and pictures, moving and deleting meals, leftovers to
+  eat, and yesterday's unfinished meals.
+- **Shop**: notes, adding produce or a note, and Do Not Buy marks.
+- **Gemini (optional)**: fills in new products, estimates due dates and prices, and suggests meals with pictures.
+  Add a key in Basil's settings, or set **Gemini API key** in the add-on's configuration to keep it out of
+  browsers.
+- **Settings**: scanning, stock, meal sections, locations, product groups, Gemini and Grocy, by the gear in each
+  tab's header.
+- Connect by scanning the API key's QR code.
+- Not portable to a browser: PDA scanner broadcasts, the volume-key trigger, notifications and kiosk features.
+
 ## 0.3.0
 
 - Camera scanning in every current browser, not just Chrome on Android: where the browser can't

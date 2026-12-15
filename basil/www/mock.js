@@ -1,5 +1,5 @@
 /* In-memory stand-in for Grocy's REST API, used by demo.html to preview Basil Web
- * without a server. Only covers the endpoints app.js calls. */
+ * without a server. Covers the endpoints Basil's scripts call. */
 (function ()
 {
 	'use strict';
@@ -66,8 +66,7 @@
 		id, name, _emoji: emoji, product_group_id: g, location_id: l, qu_id_stock: q, qu_id_purchase: q,
 		min_stock_amount: min, default_best_before_days: due, due_type: dueType, active: 1, picture_file_name: null, description: ''
 	}));
-	const barcodes = new Map(P.map((p) => [p[9], p[0]]));
-
+	
 	// Stock entries: [product, amount, due in days (null = never), location, opened]
 	let nextEntry = 1;
 	let entries = [
@@ -80,7 +79,7 @@
 		[26, 1, 25, 1, 0], [27, 1, 9, 1, 0]
 	].map(([product_id, amount, dueIn, location_id, open]) => ({
 		id: nextEntry++, stock_id: 'demo' + nextEntry, product_id, amount, location_id, open,
-		best_before_date: dueIn === null ? NEVER : day(dueIn), purchased_date: day(-10), price: null
+		best_before_date: dueIn === null ? NEVER : day(dueIn), purchased_date: day(-10 - (product_id % 7)), price: null
 	}));
 
 	const shopping_lists = [{ id: 1, name: 'Shopping list' }, { id: 2, name: 'Costco run' }];
@@ -119,9 +118,23 @@
 	];
 	for (const r of recipes) r._emoji && (r.picture_file_name = null);
 
+	// Barcodes, as Grocy keeps them
+	let nextBarcode = 1;
+	const product_barcodes = P.map((p) => ({ id: nextBarcode++, product_id: p[0], barcode: p[9], amount: null, qu_id: null, note: '' }));
+	// A multipack: 6 cans of crushed tomatoes
+	product_barcodes.push({ id: nextBarcode++, product_id: 20, barcode: '0024000163046', amount: 6, qu_id: null, note: '6-pack' });
+
+	// Userfields: definitions, and values by "entity:id"
+	let nextUserfield = 1;
+	const userfields = [];
+	const ufValues = new Map();
+	ufValues.set('products:25', { do_not_buy: '1' });
+	ufValues.set('product_groups:5', { expiration_strategy: 'ai_estimate' });
+
 	// ------------------------------------------------------------ derived views
 
 	const product = (id) => products.find((p) => p.id == id);
+	const locName = (id) => (locations.find((l) => l.id == id) || {}).name || '';
 
 	function currentStock()
 	{
@@ -135,7 +148,7 @@
 			if (e.best_before_date < row.best_before_date) row.best_before_date = e.best_before_date;
 			byProduct.set(e.product_id, row);
 		}
-		return [...byProduct.values()].map((r) => Object.assign(r, { amount_aggregated: r.amount, amount_opened_aggregated: r.amount_opened, product: product(r.product_id) }));
+		return [...byProduct.values()].filter((r) => product(r.product_id)).map((r) => Object.assign(r, { amount_aggregated: r.amount, amount_opened_aggregated: r.amount_opened, product: product(r.product_id) }));
 	}
 
 	function stockLocations()
@@ -145,7 +158,7 @@
 		{
 			if (e.amount <= 0) continue;
 			const k = e.product_id + ':' + e.location_id;
-			const row = m.get(k) || { id: 1, product_id: e.product_id, location_id: e.location_id, location_name: locations.find((l) => l.id == e.location_id).name, amount: 0 };
+			const row = m.get(k) || { id: 1, product_id: e.product_id, location_id: e.location_id, location_name: locName(e.location_id), amount: 0 };
 			row.amount += e.amount;
 			m.set(k, row);
 		}
@@ -166,16 +179,25 @@
 	function details(id)
 	{
 		const p = product(id);
-		if (!p) throw new Error('Product does not exist or is inactive');
+		if (!p) throw err(400, 'Product does not exist or is inactive');
 		const s = currentStock().find((x) => x.product_id == id);
 		return {
-			product: p,
+			product: withUserfields('products', p),
 			stock_amount: s ? s.amount : 0,
 			stock_amount_opened: s ? s.amount_opened : 0,
 			next_due_date: s ? s.best_before_date : null,
 			location: locations.find((l) => l.id == p.location_id),
+			default_location: locations.find((l) => l.id == p.location_id),
+			quantity_unit_stock: quantity_units.find((q) => q.id == p.qu_id_stock),
 			last_price: [1, 2, 3, 12, 18, 21].includes(p.id) ? 2.49 + p.id / 10 : null
 		};
+	}
+
+	function err(status, message)
+	{
+		const e = new Error(message);
+		e.status = status;
+		return e;
 	}
 
 	// ------------------------------------------------------------ stock bookings
@@ -186,20 +208,29 @@
 	function book(id, kind, body)
 	{
 		const p = product(id);
-		if (!p) throw new Error('Product does not exist or is inactive');
+		if (!p) throw err(400, 'Product does not exist or is inactive');
 		const amount = parseFloat(body.amount) || 1;
 		const tid = 'tx' + nextTx++;
 		transactions.set(tid, clone(entries));
-		const mine = entries.filter((e) => e.product_id == id && e.amount > 0).sort((a, b) => b.open - a.open || a.best_before_date.localeCompare(b.best_before_date));
+		let mine = entries.filter((e) => e.product_id == id && e.amount > 0).sort((a, b) => b.open - a.open || a.best_before_date.localeCompare(b.best_before_date));
+		if (body.stock_entry_id) mine = mine.filter((e) => e.stock_id === body.stock_entry_id);
+		const log = (extra) => [Object.assign({ id: nextTx, transaction_id: tid, product_id: p.id, amount }, extra || {})];
 
 		if (kind === 'add')
 		{
-			entries.push({ id: nextEntry++, stock_id: 'demo' + nextEntry, product_id: p.id, amount, location_id: p.location_id, open: 0, best_before_date: body.best_before_date || NEVER, purchased_date: day(0) });
+			const e = {
+				id: nextEntry++, stock_id: 'demo' + nextEntry, product_id: p.id, amount, location_id: body.location_id || p.location_id, open: 0,
+				best_before_date: body.best_before_date || (p.default_best_before_days > 0 ? day(p.default_best_before_days) : NEVER),
+				purchased_date: body.purchased_date || day(0), price: body.price || null
+			};
+			entries.push(e);
+			return log({ stock_id: e.stock_id, location_id: e.location_id });
 		}
-		else if (kind === 'consume')
+		if (kind === 'consume')
 		{
+			if (body.location_id) mine = mine.filter((e) => e.location_id == body.location_id);
 			let left = amount;
-			if (mine.reduce((a, e) => a + e.amount, 0) < amount) throw new Error(`Amount to be consumed cannot be > current stock amount`);
+			if (mine.reduce((a, e) => a + e.amount, 0) < amount) throw err(400, 'Amount to be consumed cannot be > current stock amount (if supplied, at the desired location)');
 			for (const e of mine)
 			{
 				const take = Math.min(left, e.amount);
@@ -208,41 +239,104 @@
 				if (!left) break;
 			}
 			entries = entries.filter((e) => e.amount > 0);
+			return log();
 		}
-		else if (kind === 'open')
+		if (kind === 'open')
 		{
 			const e = mine.find((x) => !x.open);
-			if (!e) throw new Error('No unopened stock to open');
+			if (!e) throw err(400, 'Amount to be opened cannot be > current unopened stock amount');
 			if (e.amount > 1)
 			{
 				e.amount -= 1;
-				entries.push(Object.assign({}, e, { id: nextEntry++, amount: 1, open: 1 }));
+				entries.push(Object.assign({}, e, { id: nextEntry++, stock_id: 'demo' + nextEntry, amount: 1, open: 1 }));
 			}
 			else e.open = 1;
+			return log();
 		}
-		return [{ id: nextTx, transaction_id: tid, product_id: p.id, amount }];
+		if (kind === 'transfer')
+		{
+			let left = amount;
+			const from = mine.filter((e) => e.location_id == body.location_id_from);
+			if (from.reduce((a, e) => a + e.amount, 0) < amount) throw err(400, 'Amount to be transfered cannot be > current stock amount at the source location');
+			for (const e of from)
+			{
+				const take = Math.min(left, e.amount);
+				if (take === e.amount) e.location_id = body.location_id_to;
+				else
+				{
+					e.amount -= take;
+					entries.push(Object.assign({}, e, { id: nextEntry++, stock_id: 'demo' + nextEntry, amount: take, location_id: body.location_id_to }));
+				}
+				left -= take;
+				if (!left) break;
+			}
+			return log();
+		}
+		if (kind === 'inventory')
+		{
+			const want = parseFloat(body.new_amount);
+			const have = mine.reduce((a, e) => a + e.amount, 0);
+			if (want > have) return book(id, 'add', { amount: want - have, location_id: body.location_id, best_before_date: body.best_before_date });
+			if (want < have) return book(id, 'consume', { amount: have - want });
+			throw err(400, 'The new amount cannot equal the current stock amount');
+		}
+		throw err(400, 'Unknown booking');
 	}
 
-	// ------------------------------------------------------------ router
+	// ------------------------------------------------------------ tables
 
 	function filterQuery(rows, qs)
 	{
 		const params = new URLSearchParams(qs || '');
 		for (const q of params.getAll('query[]'))
 		{
-			const m = q.match(/^(\w+)(>=|<=|!=|=|<|>)(.*)$/);
+			const m = q.match(/^(\w+)(>=|<=|!=|=|<|>|~)(.*)$/);
 			if (!m) continue;
 			const [, f, op, v] = m;
 			rows = rows.filter((r) =>
 			{
 				const a = String(r[f] == null ? '' : r[f]);
-				return { '=': a == v, '!=': a != v, '>=': a >= v, '<=': a <= v, '<': a < v, '>': a > v }[op];
+				return { '=': a == v, '!=': a != v, '>=': a >= v, '<=': a <= v, '<': a < v, '>': a > v, '~': a.toLowerCase().includes(v.toLowerCase()) }[op];
 			});
+		}
+		const order = params.get('order');
+		if (order)
+		{
+			const [f, dir] = order.split(':');
+			rows = rows.slice().sort((a, b) => String(a[f]).localeCompare(String(b[f]), undefined, { numeric: true }) * (dir === 'desc' ? -1 : 1));
 		}
 		return rows;
 	}
 
-	const tables = { locations, product_groups, quantity_units, shopping_lists, recipes, meal_plan_sections };
+	// Grocy adds "userfields" to /objects rows once the entity has userfields
+	function withUserfields(entity, row)
+	{
+		if (!userfields.some((u) => u.entity === entity)) return row;
+		const vals = ufValues.get(entity + ':' + row.id) || {};
+		const out = {};
+		for (const u of userfields.filter((x) => x.entity === entity)) out[u.name] = vals[u.name] == null ? null : vals[u.name];
+		return Object.assign({}, row, { userfields: out });
+	}
+
+	const tables = {
+		locations, product_groups, quantity_units, shopping_lists, recipes, meal_plan_sections, products, product_barcodes, userfields,
+		get stock() { return entries; },
+		get shopping_list() { return shopping_list; },
+		get meal_plan() { return meal_plan; }
+	};
+	const nextIds = {};
+	const nextId = (name) => (nextIds[name] = Math.max(nextIds[name] || 0, ...tables[name].map((r) => r.id || 0)) + 1);
+
+	function byBarcode(code)
+	{
+		const grcy = code.match(/^grcy:p:(\d+)/i);
+		const row = grcy ? null : product_barcodes.find((b) => b.barcode === code);
+		const id = grcy ? parseInt(grcy[1], 10) : row && row.product_id;
+		if (!id || !product(id)) throw err(400, `No product with barcode ${code} found`);
+		return { id, row };
+	}
+
+	// ------------------------------------------------------------ router
 
 	function route(method, url, body)
 	{
@@ -251,49 +345,53 @@
 
 		if (method === 'GET')
 		{
+			if (path === '/system/info') return { grocy_version: { Version: '4.5.0 (demo)', ReleaseDate: '2025-01-01' } };
+			if (path === '/system/config') return { CURRENCY: 'USD' };
+			if (path === '/user/settings') return {};
+			if (path === '/user') return [{ id: 1, username: 'demo', display_name: 'Demo' }];
 			if (path === '/stock') return currentStock();
 			if (path === '/stock/volatile') return { missing_products: missing(), due_products: [], overdue_products: [], expired_products: [] };
 			if (path === '/recipes/fulfillment') return fulfillment;
-			if ((m = path.match(/^\/stock\/products\/by-barcode\/(.+)$/)))
-			{
-				const code = decodeURIComponent(m[1]);
-				const grcy = code.match(/^grcy:p:(\d+)/);
-				const id = grcy ? parseInt(grcy[1], 10) : barcodes.get(code);
-				if (!id) throw new Error(`No product with barcode ${code} found`);
-				return details(id);
-			}
+			if ((m = path.match(/^\/stock\/products\/by-barcode\/(.+)$/))) return details(byBarcode(decodeURIComponent(m[1])).id);
 			if ((m = path.match(/^\/stock\/products\/(\d+)\/entries$/))) return entries.filter((e) => e.product_id == m[1] && e.amount > 0);
+			if ((m = path.match(/^\/stock\/products\/(\d+)\/printlabel$/))) return null;
+			if ((m = path.match(/^\/stock\/entry\/(\d+)\/printlabel$/))) return null;
 			if ((m = path.match(/^\/stock\/products\/(\d+)$/))) return details(m[1]);
-			if (path === '/objects/products') return filterQuery(products, qs);
+			if ((m = path.match(/^\/stock\/locations\/(\d+)\/entries$/))) return entries.filter((e) => e.location_id == m[1] && e.amount > 0);
+			if (path.startsWith('/stock/barcodes/external-lookup/')) return null;
 			if (path === '/objects/stock_current_locations') return stockLocations();
-			if (path === '/objects/shopping_list') return filterQuery(shopping_list, qs);
-			if (path === '/objects/meal_plan') return filterQuery(meal_plan, qs);
-			if ((m = path.match(/^\/objects\/(\w+)$/)) && tables[m[1]]) return filterQuery(tables[m[1]], qs);
+			if ((m = path.match(/^\/userfields\/(\w+)\/(\d+)$/))) return Object.assign({}, ufValues.get(m[1] + ':' + m[2]) || {});
+			if ((m = path.match(/^\/objects\/(\w+)\/(\d+)$/)) && tables[m[1]])
+			{
+				const row = tables[m[1]].find((r) => r.id == m[2]);
+				if (!row) throw err(404, 'Object not found');
+				return withUserfields(m[1], row);
+			}
+			if ((m = path.match(/^\/objects\/(\w+)$/)) && tables[m[1]]) return filterQuery(tables[m[1]], qs).map((r) => withUserfields(m[1], r));
 		}
 
 		if (method === 'POST')
 		{
 			if ((m = path.match(/^\/stock\/products\/by-barcode\/(.+)\/(add|consume|open)$/)))
 			{
-				const code = decodeURIComponent(m[1]);
-				const grcy = code.match(/^grcy:p:(\d+)/);
-				const id = grcy ? parseInt(grcy[1], 10) : barcodes.get(code);
-				if (!id) throw new Error(`No product with barcode ${code} found`);
-				return book(id, m[2], body);
+				const { id, row } = byBarcode(decodeURIComponent(m[1]));
+				return book(id, m[2], Object.assign({}, body, row && row.amount && !body.amount ? { amount: row.amount } : {}));
 			}
-			if ((m = path.match(/^\/stock\/products\/(\d+)\/(add|consume|open)$/))) return book(m[1], m[2], body);
+			if ((m = path.match(/^\/stock\/products\/(\d+)\/(add|consume|open|transfer|inventory)$/))) return book(m[1], m[2], body);
 			if ((m = path.match(/^\/stock\/transactions\/(.+)\/undo$/)))
 			{
-				if (!transactions.has(m[1])) throw new Error('Transaction not found');
+				if (!transactions.has(m[1])) throw err(400, 'This booking was already undone or doesn’t exist');
 				entries = transactions.get(m[1]);
 				transactions.delete(m[1]);
 				return null;
 			}
 			if (path === '/stock/shoppinglist/add-product')
 			{
-				const existing = shopping_list.find((i) => i.product_id == body.product_id && i.shopping_list_id == body.list_id && !i.done);
+				const p = product(body.product_id);
+				if (!p) throw err(400, 'Product does not exist or is inactive');
+				const existing = shopping_list.find((i) => i.product_id == body.product_id && i.shopping_list_id == (body.list_id || 1) && !i.done);
 				if (existing) existing.amount += body.product_amount || 1;
-				else shopping_list.push({ id: nextShop++, shopping_list_id: body.list_id, product_id: body.product_id, amount: body.product_amount || 1, done: 0, note: null, qu_id: product(body.product_id).qu_id_purchase });
+				else shopping_list.push({ id: nextShop++, shopping_list_id: body.list_id || 1, product_id: body.product_id, amount: body.product_amount || 1, done: 0, note: body.note || null, qu_id: p.qu_id_purchase });
 				return null;
 			}
 			if (path === '/stock/shoppinglist/add-missing-products')
@@ -309,43 +407,88 @@
 			}
 			if (path === '/stock/shoppinglist/clear')
 			{
-				shopping_list = shopping_list.filter((i) => !(i.shopping_list_id == body.list_id && (!body.done_only || i.done == 1)));
+				shopping_list = shopping_list.filter((i) => !(i.shopping_list_id == (body.list_id || 1) && (!body.done_only || i.done == 1)));
 				return null;
 			}
-			if (path === '/objects/shopping_list')
+			if ((m = path.match(/^\/objects\/(\w+)$/)) && tables[m[1]])
 			{
-				const row = Object.assign({ done: 0, product_id: null, qu_id: null }, body, { id: nextShop++ });
-				shopping_list.push(row);
+				const t = m[1];
+				if (t === 'products' && products.some((p) => p.name.toLowerCase() === String(body.name || '').toLowerCase())) throw err(400, 'SQLSTATE[23000]: Integrity constraint violation: 19 UNIQUE constraint failed: products.name');
+				if (t === 'product_barcodes' && product_barcodes.some((b) => b.barcode === body.barcode)) throw err(400, 'SQLSTATE[23000]: Integrity constraint violation: 19 UNIQUE constraint failed: product_barcodes.barcode');
+				const defaults = {
+					products: { active: 1, picture_file_name: null, description: '', min_stock_amount: 0, default_best_before_days: 0, due_type: 1, qu_id_stock: 6, qu_id_purchase: 6 },
+					shopping_list: { done: 0, product_id: null, qu_id: null, shopping_list_id: 1 },
+					meal_plan: { done: 0, note: null, recipe_id: null, product_id: null, section_id: -1 },
+					locations: { active: 1, is_freezer: 0 },
+					product_groups: { active: 1 }
+				}[t] || {};
+				const row = Object.assign({}, defaults, body, { id: t === 'shopping_list' ? nextShop++ : t === 'meal_plan' ? nextMeal++ : nextId(t) });
+				if (t === 'shopping_list') shopping_list.push(row);
+				else if (t === 'meal_plan') meal_plan.push(row);
+				else tables[t].push(row);
 				return { created_object_id: row.id };
 			}
 		}
 
-		if (method === 'PUT' && (m = path.match(/^\/objects\/(shopping_list|meal_plan)\/(\d+)$/)))
+		if (method === 'PUT')
 		{
-			const rows = m[1] === 'shopping_list' ? shopping_list : meal_plan;
-			Object.assign(rows.find((r) => r.id == m[2]), body);
+			if (path.startsWith('/files/')) return null;
+			if ((m = path.match(/^\/userfields\/(\w+)\/(\d+)$/)))
+			{
+				const k = m[1] + ':' + m[2];
+				ufValues.set(k, Object.assign(ufValues.get(k) || {}, body));
+				return null;
+			}
+			if ((m = path.match(/^\/stock\/entry\/(\d+)$/)))
+			{
+				const e = entries.find((x) => x.id == m[1]);
+				if (!e) throw err(400, 'Stock entry does not exist');
+				for (const f of ['amount', 'best_before_date', 'location_id', 'open', 'price', 'purchased_date']) if (body[f] !== undefined) e[f] = f === 'amount' ? parseFloat(body[f]) : body[f];
+				entries = entries.filter((x) => x.amount > 0);
+				return null;
+			}
+			if ((m = path.match(/^\/objects\/(\w+)\/(\d+)$/)) && tables[m[1]])
+			{
+				const row = tables[m[1]].find((r) => r.id == m[2]);
+				if (!row) throw err(400, 'Object not found');
+				Object.assign(row, body);
+				return null;
+			}
+		}
+
+		if (method === 'DELETE' && (m = path.match(/^\/objects\/(\w+)\/(\d+)$/)) && tables[m[1]])
+		{
+			const t = m[1];
+			if (t === 'locations' && (entries.some((e) => e.location_id == m[2]) || products.some((p) => p.location_id == m[2]))) throw err(400, 'Location is still in use');
+			if (t === 'shopping_list') shopping_list = shopping_list.filter((r) => r.id != m[2]);
+			else if (t === 'meal_plan') meal_plan = meal_plan.filter((r) => r.id != m[2]);
+			else
+			{
+				const rows = tables[t];
+				const i = rows.findIndex((r) => r.id == m[2]);
+				if (i >= 0) rows.splice(i, 1);
+				if (t === 'products')
+				{
+					entries = entries.filter((e) => e.product_id != m[2]);
+					for (let j = product_barcodes.length - 1; j >= 0; j--) if (product_barcodes[j].product_id == m[2]) product_barcodes.splice(j, 1);
+				}
+			}
 			return null;
 		}
 
-		if (method === 'DELETE' && (m = path.match(/^\/objects\/shopping_list\/(\d+)$/)))
-		{
-			shopping_list = shopping_list.filter((r) => r.id != m[1]);
-			return null;
-		}
-
-		throw new Error(`Demo API: ${method} ${path} is not mocked`);
+		throw err(400, `Demo API: ${method} ${path} is not mocked`);
 	}
 
-	window.BasilMockApi = function (method, url, body)
+	window.BasilMockApi = function (method, url, body, isRaw)
 	{
 		return new Promise((resolve, reject) =>
 		{
 			setTimeout(() =>
 			{
-				try { resolve(clone(route(method, url, body))); }
+				try { resolve(clone(route(method, url, isRaw ? null : body))); }
 				catch (e) { reject(e); }
 			}, 120);
 		});
 	};
-	window.BasilMockApi.barcodes = [...barcodes.keys()];
+	window.BasilMockApi.barcodes = product_barcodes.map((b) => b.barcode);
 })();

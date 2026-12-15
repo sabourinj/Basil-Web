@@ -39,7 +39,9 @@
 
 <body>
 	<div id="app"></div>
-	<script src="{{ $U('/basil-ui/app.js?v=', true) }}{{ $version }}"></script>
+	@foreach(['app', 'camera', 'lookup', 'stock', 'audit', 'shop', 'scan', 'produce', 'plan', 'ai', 'ideas', 'settings'] as $script)
+	<script src="{{ $U('/basil-ui/' . $script . '.js?v=', true) }}{{ $version }}"></script>
+	@endforeach
 </body>
 
 </html>

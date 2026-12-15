@@ -2,7 +2,7 @@
 
 Basil is a friendlier front end for Grocy. It adds a **Basil** entry to Home Assistant's
 sidebar, uses Home Assistant's login, and talks to your existing Grocy add-on. Nothing in Grocy
-changes, and anything Basil doesn't cover yet links to Grocy.
+changes.
 
 ## How it works
 
@@ -46,6 +46,7 @@ In **Settings › Add-ons › Basil › Configuration**:
 | Grocy URL | `http://a0d7b954-grocy` (`https://a0d7b954-grocy:80` if Grocy's `ssl` is on) |
 | Grocy API key | The key from step 3 |
 | Link to Grocy | Optional, under *Show unused optional configuration options*: see below |
+| Gemini API key | Optional, likewise: see [Gemini](#gemini-optional) |
 
 Save, start the add-on, and turn on **Show in sidebar**. Open **Basil** from the sidebar.
 
@@ -72,6 +73,38 @@ scanner, or typing the code, works everywhere.
 Chrome on Android reads barcodes itself. Other browsers use a reader that comes with Basil
 ([zxing-wasm](https://github.com/Sec-ant/zxing-wasm)), about 1 MB, downloaded from Basil the first
 time the camera opens.
+
+## Settings
+
+The gear in each tab's header opens Basil's settings for that tab, and **Show all settings** shows the rest.
+Settings about this device (its location, sounds, the scan result's time, *Scan only*) are kept in the browser.
+Locations, product groups and meal sections are Grocy's own and change in Grocy.
+
+Basil adds a few userfields to Grocy the first time it starts, as Basil for Android does: *Do Not Buy*,
+*Parent product* and *Leftover* on products, *Expiration strategy* on product groups, *Auto print label* on
+barcodes, and *Instructions*, *AI generated* and *Picture* on the meal plan.
+
+## Looking up barcodes
+
+**Look up unknown barcodes** in Basil's settings picks where a barcode Grocy doesn't know is looked up:
+
+* **Disabled** looks nothing up: add the product in Grocy.
+* **Grocy** uses Grocy's own lookup plugin.
+* **Basil** asks Open Food Facts, Open Products Facts and UPCitemdb, from the browser. UPCitemdb goes
+  through the add-on, because it can't be called from a browser directly. Only the barcode is sent.
+
+## Gemini (optional)
+
+With a Gemini API key, Basil fills in new products (where they go, their group and shelf life), estimates
+due dates and prices after a purchase, and suggests meals from what's expiring, with pictures. Get a free key at
+[aistudio.google.com](https://aistudio.google.com), then either:
+
+* set **Gemini API key** in the add-on's configuration and restart it: the key stays in Home Assistant, and
+  Basil's requests to Gemini go through the add-on; or
+* add it in Basil's settings under **Intelligence**: it's kept in that browser only.
+
+Then turn on **Gemini AI** in Basil's settings. Gemini is sent product names and what the barcode lookup found and, for meal
+ideas, what's in stock.
 
 ## Troubleshooting
 

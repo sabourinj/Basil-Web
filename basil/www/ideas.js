@@ -1,0 +1,442 @@
+/* Basil Web: meal ideas from what's in stock, by Gemini, as in Basil for Android. Without
+ * Gemini the card lists Grocy's own recipes that are fully in stock. Loaded after plan.js. */
+(function (B)
+{
+	'use strict';
+	const { C, S, LINKS, U, esc, $, nf, icon, recipeThumb, iso, parseDay, today, addDays, daysUntil, fmtDay, quName, renderView, renderNav,
+		openSheet, closeSheet, toast, actions, aiReady, flagged } = B;
+
+	const MEALS = ['Breakfast', 'Lunch', 'Dinner', 'Snack', 'Dessert'];
+	const EATERS = ['Everyone', 'Kids', 'Adults'];
+	// One request at a time; it keeps going while you look at other tabs
+	const I = { req: null, slot: null, state: 'ask', ideas: [], error: '', loadingText: '', adding: null, confirmed: null, planned: {} };
+
+	// ---------------------------------------------------------------- the card on Plan
+
+	function ideasCard(slot)
+	{
+		const ai = aiReady();
+		const recipe = (id) => S.data.recipes.find((r) => r.id == id);
+		const cookable = S.data.fulfillment.filter((f) => f.need_fulfilled == 1 && recipe(f.recipe_id) && recipe(f.recipe_id).type === 'normal')
+			.sort((a, b) => (b.due_score || 0) - (a.due_score || 0)).slice(0, 6);
+		return `
+			<div class="card ideas" data-day="${slot.day}" data-section="${slot.section ? slot.section.id : ''}">
+				<div class="card-head">${icon('sparkle')}<div><b>What can I make?</b><div class="muted">${ai ? 'Meal ideas from your stock, using what’s expiring first' : 'Turn on Gemini AI in Settings for meal ideas'}</div></div>
+					<button class="btn ${ai ? 'primary' : ''}" data-act="ideas-open" data-day="${slot.day}" data-section="${slot.section ? slot.section.id : ''}" ${ai ? '' : 'disabled'}>${I.state === 'loading' ? 'Working…' : 'Suggest'}</button></div>
+				${cookable.length ? `
+				<button class="btn ghost" data-act="make">${S.ui.makeOpen ? 'Hide' : 'Show'} ${cookable.length} Grocy recipe${cookable.length === 1 ? '' : 's'} you can cook from stock</button>
+				${S.ui.makeOpen ? `<div class="stack">${cookable.map((f) =>
+				{
+					const r = recipe(f.recipe_id);
+					const inner = `${recipeThumb(r, 'sm')}<div><div class="title">${esc(r.name)}</div><div class="muted">${f.due_score > 0 ? 'Uses things due soon' : 'All ingredients in stock'}</div></div>`;
+					return LINKS ? `<a class="card meal clickable" href="${U('/recipes?recipe=' + r.id)}">${inner}</a>` : `<div class="card meal">${inner}</div>`;
+				}).join('')}</div>` : ''}` : ''}
+			</div>`;
+	}
+
+	// ---------------------------------------------------------------- the request
+
+	function defaultMeal(section)
+	{
+		if (section) return section.name;
+		if (I.req) return I.req.meal;
+		const m = new Date().getHours() * 60 + new Date().getMinutes();
+		return m < 630 ? 'Breakfast' : m < 870 ? 'Lunch' : 'Dinner';
+	}
+
+	// "Kids Breakfast" -> Kids, Breakfast; "Dinner" -> Everyone, Dinner
+	function forSection(name)
+	{
+		const prev = I.req || { eaters: 'Everyone', note: '' };
+		const exact = MEALS.find((m) => m.toLowerCase() === String(name).toLowerCase());
+		if (exact) return { meal: exact, eaters: 'Everyone', note: prev.note };
+		const w = String(name).trim().split(/\s+/);
+		const who = EATERS.slice(1).find((e) => e.toLowerCase().replace(/s$/, '') === (w[0] || '').toLowerCase().replace(/s$/, ''));
+		if (who && w.length > 1) return { meal: w.slice(1).join(' '), eaters: who, note: prev.note };
+		return { meal: name, eaters: prev.eaters, note: prev.note };
+	}
+
+	const reqLabel = (r) => (r.eaters && r.eaters !== 'Everyone' ? `${r.eaters} · ${r.meal}` : r.meal);
+
+	function stockLines()
+	{
+		const rows = B.productRows().filter((r) => r.amount > 0 && r.p.name.trim())
+			.filter((r) => !(flagged(r.p, 'leftover') && r.due && r.due.days < 0));
+		const line = (r) =>
+		{
+			let s = `- ${r.p.name} (${nf.format(r.amount)} ${quName(r.p.qu_id_stock, r.amount)}${flagged(r.p, 'leftover') ? ', a cooked leftover' : ''}`;
+			if (r.due && r.due.days <= C.dueSoonDays)
+			{
+				const d = r.due.days;
+				s += d < 0 ? `, expired ${-d} days ago` : d === 0 ? ', due today' : d === 1 ? ', due tomorrow' : `, due in ${d} days`;
+			}
+			return s + ')';
+		};
+		const expiring = rows.filter((r) => r.due && r.due.days <= C.dueSoonDays).sort((a, b) => a.due.days - b.due.days);
+		const others = rows.filter((r) => !expiring.includes(r)).sort((a, b) => a.p.name.localeCompare(b.p.name));
+		const all = expiring.concat(others).slice(0, 150);
+		return { expiring: all.filter((r) => expiring.includes(r)).map(line), others: all.filter((r) => !expiring.includes(r)).map(line), leftovers: rows.some((r) => flagged(r.p, 'leftover')), any: rows.length > 0 };
+	}
+
+	function buildPrompt(req, s)
+	{
+		const meal = req.meal.toLowerCase();
+		const who = { Everyone: 'the whole household', Kids: 'kids', Adults: 'adults' }[req.eaters] || req.eaters;
+		const lines = [
+			'You are helping a household decide what to cook from what they already have.',
+			'Suggest 4 different meals that can be made mostly from the stock below.',
+			`They're planning ${meal} for ${who}.`,
+			`Every suggestion must suit that: a real ${meal} dish, at the size and effort that meal usually takes.`
+		];
+		if (req.eaters === 'Kids') lines.push('Make them kid-friendly: familiar flavours, mild rather than spicy, easy to eat.');
+		if (req.eaters === 'Adults') lines.push('They can be more grown-up in flavour; no need to keep them kid-friendly.');
+		if (req.note) lines.push(`Also keep this in mind: ${req.note}`);
+		lines.push('Use up the expiring items first: every suggestion should use at least one of them if any are listed,', 'and together the suggestions should cover as many of them as is sensible.');
+		if (s.leftovers) lines.push('Items marked as a cooked leftover are dishes already made: suggest eating them up first,', 'warmed up as they are or with a simple side from stock, rather than as raw ingredients.');
+		lines.push('Assume basic pantry staples (salt, pepper, cooking oil, water) are available.', 'Keep the missing ingredients to a short list, and none at all where you can.',
+			"Ignore non-food items. Don't suggest using expired items that would be unsafe to eat.", '',
+			'Expiring soon or already expired:', ...(s.expiring.length ? s.expiring : ['(none)']), '',
+			'Everything else in stock:', ...(s.others.length ? s.others : ['(none)']), '',
+			'Answer only with JSON in exactly this shape:',
+			'{"suggestions": [{ "title": "short dish name", "summary": "one sentence: what it is and which expiring items it uses up", "uses": ["stock item names exactly as listed above"], "uses_expiring": ["the expiring item names it uses, exactly as listed above"], "missing": ["ingredients not in stock"], "steps": ["3 to 5 short steps"] }]}');
+		return lines.join('\n');
+	}
+
+	function parseIdeas(j)
+	{
+		const list = Array.isArray(j) ? j : (j && j.suggestions) || [];
+		const clean = (a) => (Array.isArray(a) ? a.map((x) => String(x || '').trim()).filter(Boolean) : []);
+		const seen = new Set();
+		return list.map((x) => ({ title: String(x.title || '').trim(), summary: String(x.summary || '').trim(), uses: clean(x.uses), usesExpiring: clean(x.uses_expiring), missing: clean(x.missing), steps: clean(x.steps) }))
+			.filter((x) => x.title && !seen.has(x.title.toLowerCase()) && seen.add(x.title.toLowerCase()));
+	}
+
+	const picturePrompt = (x) => `A realistic, appetizing photograph of a home-cooked dish: ${x.title}. ${x.summary} Plated on a simple plate on a kitchen table, soft natural light, seen from slightly above. Square framing. No text, labels, logos, hands or people.`;
+
+	// The first open slot this week for that meal, else that meal today or tomorrow
+	function slotForMeal(meal)
+	{
+		const sec = B.named().find((s) => s.name.toLowerCase() === meal.toLowerCase());
+		if (!sec) return null;
+		const open = B.openMeals(50).find((o) => o.section && o.section.id == sec.id);
+		if (open) return open;
+		const t = iso(today());
+		return { day: B.sectionPassed(t, sec) ? iso(addDays(today(), 1)) : t, section: sec };
+	}
+
+	async function suggest()
+	{
+		const req = I.req;
+		if (I.slot && I.slot.section && I.slot.section.name.toLowerCase() !== req.meal.toLowerCase()) I.slot = slotForMeal(req.meal);
+		else if (!I.slot || !I.slot.section) I.slot = slotForMeal(req.meal) || I.slot;
+		I.confirmed = null;
+		I.planned = {};
+		if (!aiReady()) return failIdeas('Turn on Gemini AI in Settings to get meal ideas.');
+		const s = stockLines();
+		if (!s.any) return failIdeas('Nothing in stock to cook from yet.');
+		I.state = 'loading';
+		I.loadingText = 'Looking through your stock…';
+		draw();
+		try
+		{
+			const ideas = parseIdeas(await B.ai.json(buildPrompt(req, s), 0.7));
+			if (!ideas.length) return failIdeas("Gemini didn't come up with anything. Try again.");
+			I.loadingText = 'Drawing the dishes…';
+			draw();
+			await Promise.all(ideas.map((x) => B.ai.image(picturePrompt(x)).then((b) => { x.picture = b; x.url = URL.createObjectURL(b); }).catch(() => {})));
+			I.ideas = ideas;
+			I.state = 'ideas';
+			news();
+		}
+		catch (e)
+		{
+			return failIdeas("Couldn't get meal ideas: " + e.message);
+		}
+		draw();
+	}
+
+	function failIdeas(msg)
+	{
+		I.state = 'error';
+		I.error = msg;
+		news();
+		draw();
+	}
+
+	// Ideas ready while you're elsewhere: the Plan tab sparkles until you look
+	function news()
+	{
+		if (S.route !== 'plan' || document.visibilityState !== 'visible' || !$('.sheet.ideas-sheet'))
+		{
+			S.ui.planNews = true;
+			renderNav();
+		}
+	}
+
+	// ---------------------------------------------------------------- the sheet
+
+	function open(slot)
+	{
+		I.slot = slot;
+		if (I.state === 'ask' || I.state === 'error' || !I.req)
+		{
+			const sec = slot && slot.section;
+			I.req = sec ? forSection(sec.name) : { meal: defaultMeal(null), eaters: (I.req || {}).eaters || 'Everyone', note: (I.req || {}).note || '' };
+			if (I.state !== 'loading') I.state = 'ask';
+		}
+		const sheet = openSheet('');
+		sheet.classList.add('ideas-sheet');
+		S.ui.planNews = false;
+		renderNav();
+		draw();
+	}
+
+	function draw()
+	{
+		const sheet = $('.sheet.ideas-sheet');
+		if (!sheet) return;
+		const req = I.req;
+		const slotText = I.slot ? B.when(I.slot.day, I.slot.section && I.slot.section.id) : '';
+		const head = `<div class="grab"></div>
+			<div class="ideas-head"><div><h2>Meal ideas</h2><p class="muted">${req && I.state !== 'ask' ? esc(reqLabel(req)) + ' · expiring items first' : 'From your stock, expiring items first'}</p></div>
+			${I.state === 'ideas' || I.state === 'error' ? `<button class="btn ghost" data-act="ideas-change">Change</button><button class="btn" data-act="ideas-again">${icon('refresh')}${I.state === 'error' ? 'Try again' : 'New ideas'}</button>` : ''}</div>`;
+		if (I.state === 'ask')
+		{
+			const meals = [...new Set(MEALS.concat(B.named().map((s) => s.name)).concat(req.meal ? [req.meal] : []).map((m) => m.trim()).filter(Boolean).map((m) => m.toLowerCase()))]
+				.map((l) => MEALS.concat(B.named().map((s) => s.name)).concat([req.meal]).find((m) => m.trim().toLowerCase() === l));
+			sheet.innerHTML = head + `
+				<label class="dlg-label">What are you planning?</label>
+				<div class="chips">${meals.map((m) => `<button class="chip ${m === req.meal ? 'on' : ''}" data-act="ideas-meal" data-v="${esc(m)}">${esc(m)}</button>`).join('')}</div>
+				<label class="dlg-label">Who's eating?</label>
+				<div class="chips">${EATERS.map((e) => `<button class="chip ${e === req.eaters ? 'on' : ''}" data-act="ideas-eaters" data-v="${e}">${e}</button>`).join('')}</div>
+				<div class="field"><label for="ideas-note">Anything else? (optional)</label><input id="ideas-note" maxlength="200" placeholder="e.g. quick, vegetarian, no nuts" value="${esc(req.note || '')}"></div>
+				<button class="btn primary block" data-act="ideas-go">✨ Suggest ${esc(req.meal.toLowerCase())} ideas</button>`;
+			const note = $('#ideas-note', sheet);
+			note.addEventListener('input', () => { req.note = note.value; });
+			note.addEventListener('keydown', (e) => { if (e.key === 'Enter') suggest(); });
+			return;
+		}
+		if (I.state === 'loading')
+		{
+			sheet.innerHTML = head + `<div class="ideas-loading"><canvas class="salad" width="360" height="300"></canvas><b>${esc(I.loadingText)}</b><p class="faint">This takes a while. You can look around Basil meanwhile; the Plan tab sparkles when they're ready.</p></div>`;
+			saladToss(sheet.querySelector('canvas'));
+			return;
+		}
+		if (I.state === 'error')
+		{
+			sheet.innerHTML = head + `<div class="empty">${icon('alert')}<div>${esc(I.error)}</div></div>`;
+			return;
+		}
+		sheet.innerHTML = head + `<div class="stack">${I.ideas.map((x, i) =>
+		{
+			const exp = new Set(x.usesExpiring.map((u) => u.toLowerCase()));
+			const planned = I.planned[i];
+			const adding = I.adding === i;
+			return `
+				<div class="card idea">
+					${x.url ? `<img class="idea-pic" alt="" src="${x.url}">` : ''}
+					<h3>${esc(x.title)}</h3>
+					<p class="muted">${esc(x.summary)}</p>
+					${x.uses.length ? `<div class="chips">${x.uses.map((u) => `<span class="chip static ${exp.has(u.toLowerCase()) ? 'red' : ''}">${esc(u)}</span>`).join('')}</div>` : ''}
+					${x.missing.length ? `<p class="faint">Also needs: ${esc(x.missing.join(', '))}</p>` : ''}
+					${x.steps.length ? `<details><summary>How to make it</summary><ol>${x.steps.map((s) => `<li>${esc(s)}</li>`).join('')}</ol></details>` : ''}
+					${planned ? `<div class="green-text">${icon('check')}Planned for ${esc(planned)}</div>`
+						: adding ? `<div class="faint"><span class="spinner"></span>Adding to the plan…</div>`
+						: I.choosing === i ? choiceHtml(i)
+						: `<button class="btn" data-act="idea-add" data-i="${i}" ${I.adding != null ? 'disabled' : ''}>${icon('calendar')}Add to plan</button>`}
+				</div>`;
+		}).join('')}</div>`;
+	}
+
+	// Which day and meal, the first time; later adds go straight there
+	function choiceHtml(i)
+	{
+		const c = I.choice;
+		const secs = B.named();
+		const dayLabel = (n) => (n === 0 ? 'Today' : n === 1 ? 'Tomorrow' : addDays(today(), n).toLocaleDateString(C.locale, { weekday: 'long' }));
+		const ready = c.day && (!secs.length || c.section);
+		return `
+			<div class="idea-choice">
+				<label class="dlg-label">Which day?</label>
+				<div class="chips">${[0, 1, 2].map((n) => { const d = iso(addDays(today(), n)); return `<button class="chip ${c.day === d ? 'on' : ''}" data-act="idea-day" data-v="${d}">${dayLabel(n)}</button>`; }).join('')}</div>
+				${secs.length ? `<label class="dlg-label">Which meal?</label><div class="chips">${secs.map((s) => `<button class="chip ${String(c.section) === String(s.id) ? 'on' : ''}" data-act="idea-sec" data-v="${s.id}">${esc(s.name)}</button>`).join('')}</div>` : ''}
+				<div class="dlg-btns"><button class="btn" data-act="idea-cancel">Cancel</button>
+				<button class="btn primary" data-act="idea-confirm" data-i="${i}" ${ready ? '' : 'disabled'}>${ready ? esc(addText(c)) : 'Add to plan'}</button></div>
+			</div>`;
+	}
+
+	function addText(c)
+	{
+		const n = daysUntil(c.day);
+		const day = n === 0 ? 'today' : n === 1 ? 'tomorrow' : 'on ' + parseDay(c.day).toLocaleDateString(C.locale, { weekday: 'long' });
+		const sec = c.section && B.sectionOf(c.section);
+		return sec ? `Add to ${sec.name.toLowerCase()} ${day}` : `Add to plan ${day}`;
+	}
+
+	async function addIdea(i, slot)
+	{
+		const x = I.ideas[i];
+		I.adding = i;
+		I.choosing = null;
+		draw();
+		try
+		{
+			let pic = x.picture;
+			if (!pic) pic = await B.ai.image(picturePrompt(x)).catch(() => null);
+			const instructions = [x.summary, x.uses.length ? `Uses: ${x.uses.join(', ')}` : '', x.missing.length ? `Also needs: ${x.missing.join(', ')}` : '', '', ...x.steps.map((s, n) => `${n + 1}. ${s}`)]
+				.filter((l, n, a) => l || (n > 0 && a[n - 1])).join('\n').trim();
+			const r = await B.addPlanNote({ day: slot.day, section: slot.section, title: x.title, instructions, picture: pic, ai: true });
+			I.planned[i] = B.when(slot.day, slot.section);
+			toast(`Planned ${x.title} for ${B.when(slot.day, slot.section)}${r.pictureSaved ? '' : ' (no picture this time)'}`);
+			await B.loadPlan().catch(() => {});
+			if (S.route === 'plan') renderView();
+			news();
+		}
+		catch (e)
+		{
+			toast('Failed to add to the meal plan: ' + e.message, { error: true });
+		}
+		I.adding = null;
+		draw();
+	}
+
+	// ---------------------------------------------------------------- salad toss
+	// A bowl tosses its salad while Gemini thinks (Android's SaladToss, drawn on a canvas)
+
+	function saladToss(canvas)
+	{
+		if (!canvas) return;
+		const ctx = canvas.getContext('2d');
+		const W = canvas.width, H = canvas.height, cut = getComputedStyle(document.documentElement).getPropertyValue('--sheet').trim() || '#6A4560';
+		const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+		const PIECES = [
+			['leaf', -0.16, -0.24, 0.50, -260, 0.03, 1.15], ['tomato', 0.04, 0.20, 0.56, 300, 0.05, 0.95], ['cucumber', -0.06, -0.12, 0.40, 200, 0.09, 0.90],
+			['leaf', 0.14, 0.26, 0.44, 220, 0.06, 1.05], ['crouton', 0.00, 0.08, 0.33, -320, 0.12, 0.70], ['onion', -0.22, -0.05, 0.36, 180, 0.14, 0.85],
+			['olive', 0.20, 0.02, 0.30, -200, 0.15, 0.65], ['leaf', -0.02, 0.14, 0.60, 160, 0.10, 0.95]
+		];
+		const u = H * 0.06;
+		const glyph = (kind, s) =>
+		{
+			ctx.fillStyle = '#fff';
+			ctx.strokeStyle = cut;
+			ctx.lineWidth = u * 0.12 * s;
+			ctx.beginPath();
+			if (kind === 'leaf')
+			{
+				ctx.moveTo(-u * 1.3 * s, 0);
+				ctx.bezierCurveTo(-u * 0.5 * s, -u * 0.9 * s, u * 0.6 * s, -u * 0.8 * s, u * 1.3 * s, 0);
+				ctx.bezierCurveTo(u * 0.6 * s, u * 0.8 * s, -u * 0.5 * s, u * 0.9 * s, -u * 1.3 * s, 0);
+				ctx.fill();
+				ctx.beginPath(); ctx.moveTo(-u * 1.1 * s, 0); ctx.lineTo(u * 1.1 * s, 0);
+				for (const x of [-0.5, 0, 0.5]) { ctx.moveTo(x * u * s, 0); ctx.lineTo((x + 0.3) * u * s, -u * 0.4 * s); ctx.moveTo(x * u * s, 0); ctx.lineTo((x + 0.3) * u * s, u * 0.4 * s); }
+				ctx.stroke();
+			}
+			else if (kind === 'tomato' || kind === 'cucumber' || kind === 'onion')
+			{
+				ctx.arc(0, 0, u * s, 0, Math.PI * 2);
+				ctx.fill();
+				ctx.beginPath();
+				ctx.arc(0, 0, u * 0.7 * s, 0, Math.PI * 2);
+				if (kind === 'onion') ctx.arc(0, 0, u * 0.4 * s, 0, Math.PI * 2);
+				ctx.stroke();
+				if (kind !== 'onion') for (let i = 0; i < (kind === 'tomato' ? 3 : 6); i++)
+				{
+					const a = i / (kind === 'tomato' ? 3 : 6) * Math.PI * 2;
+					ctx.beginPath(); ctx.fillStyle = cut;
+					ctx.arc(Math.cos(a) * u * 0.38 * s, Math.sin(a) * u * 0.38 * s, u * 0.1 * s, 0, Math.PI * 2);
+					ctx.fill(); ctx.fillStyle = '#fff';
+				}
+			}
+			else if (kind === 'crouton')
+			{
+				ctx.roundRect ? ctx.roundRect(-u * 0.7 * s, -u * 0.7 * s, u * 1.4 * s, u * 1.4 * s, u * 0.25 * s) : ctx.rect(-u * 0.7 * s, -u * 0.7 * s, u * 1.4 * s, u * 1.4 * s);
+				ctx.fill();
+				ctx.fillStyle = cut;
+				for (const [x, y] of [[-0.3, -0.2], [0.25, 0.1], [-0.05, 0.35]]) { ctx.beginPath(); ctx.arc(x * u * s, y * u * s, u * 0.1 * s, 0, Math.PI * 2); ctx.fill(); }
+			}
+			else
+			{
+				ctx.ellipse(0, 0, u * 0.9 * s, u * 0.65 * s, 0, 0, Math.PI * 2);
+				ctx.fill();
+				ctx.beginPath(); ctx.fillStyle = cut; ctx.arc(u * 0.3 * s, 0, u * 0.2 * s, 0, Math.PI * 2); ctx.fill();
+			}
+		};
+		const frame = (now) =>
+		{
+			if (!canvas.isConnected) return;
+			const t = still ? 0.5 : (now % 1800) / 1800;
+			ctx.clearRect(0, 0, W, H);
+			const rim = H * 0.62, half = W * 0.36, depth = H * 0.30;
+			let lift = 0, tilt = 0;
+			if (t < 0.25) { const k = Math.sin(Math.PI * t / 0.25); lift = k * H * 0.05; tilt = -6 * k; }
+			if (t > 0.82) lift = -Math.sin(Math.PI * (t - 0.82) / 0.18) * H * 0.015;
+			ctx.fillStyle = 'rgba(0,0,0,.14)';
+			ctx.beginPath(); ctx.ellipse(W / 2, rim + depth + H * 0.04, half * (0.8 - lift / H), H * 0.03, 0, 0, Math.PI * 2); ctx.fill();
+			for (const [kind, from, to, h, spin, delay, size] of PIECES)
+			{
+				const p = (t - delay) / 0.66;
+				if (p < 0 || p > 1) continue;
+				ctx.save();
+				ctx.translate(W / 2 + (from + (to - from) * p) * W, rim - H * h * 4 * p * (1 - p) - lift);
+				ctx.rotate(spin * p * Math.PI / 180);
+				glyph(kind, size);
+				ctx.restore();
+			}
+			ctx.save();
+			ctx.translate(W / 2, rim - lift);
+			ctx.rotate(tilt * Math.PI / 180);
+			for (const [x, a] of [[-0.5, -25], [-0.1, 15], [0.35, -10], [0.65, 30]]) { ctx.save(); ctx.translate(x * half, -u * 0.4); ctx.rotate(a * Math.PI / 180); glyph('leaf', 1); ctx.restore(); }
+			ctx.fillStyle = '#fff';
+			ctx.beginPath();
+			ctx.moveTo(-half, 0);
+			ctx.bezierCurveTo(-half, depth * 1.33, half, depth * 1.33, half, 0);
+			ctx.closePath();
+			ctx.fill();
+			ctx.lineCap = 'round';
+			ctx.strokeStyle = '#fff';
+			ctx.lineWidth = H * 0.03;
+			ctx.beginPath(); ctx.moveTo(-half * 1.05, 0); ctx.lineTo(half * 1.05, 0); ctx.stroke();
+			ctx.strokeStyle = cut;
+			ctx.lineWidth = H * 0.012;
+			ctx.beginPath(); ctx.moveTo(-half * 0.93, H * 0.055); ctx.quadraticCurveTo(0, H * 0.09, half * 0.93, H * 0.055); ctx.stroke();
+			ctx.fillStyle = '#fff';
+			ctx.beginPath(); ctx.ellipse(0, depth + H * 0.02, half * 0.3, H * 0.025, 0, 0, Math.PI * 2); ctx.fill();
+			ctx.restore();
+			if (!still) requestAnimationFrame(frame);
+		};
+		requestAnimationFrame(frame);
+	}
+
+	// ---------------------------------------------------------------- events
+
+	Object.assign(actions, {
+		make: () => { S.ui.makeOpen = !S.ui.makeOpen; renderView(); },
+		'ideas-open': (el) =>
+		{
+			const sec = el.dataset.section ? B.sectionOf(el.dataset.section) : null;
+			open({ day: el.dataset.day, section: sec });
+		},
+		'ideas-meal': (el) => { Object.assign(I.req, forSection(el.dataset.v), { note: I.req.note }); draw(); },
+		'ideas-eaters': (el) => { I.req.eaters = el.dataset.v; draw(); },
+		'ideas-go': () => suggest(),
+		'ideas-again': () => suggest(),
+		'ideas-change': () => { I.state = 'ask'; draw(); },
+		'idea-add': (el) =>
+		{
+			const i = parseInt(el.dataset.i, 10);
+			if (I.confirmed) return addIdea(i, I.confirmed);
+			I.choosing = i;
+			const near = I.slot && daysUntil(I.slot.day) >= 0 && daysUntil(I.slot.day) <= 2;
+			I.choice = { day: near ? I.slot.day : '', section: near && I.slot.section ? I.slot.section.id : '' };
+			draw();
+		},
+		'idea-day': (el) => { I.choice.day = el.dataset.v; draw(); },
+		'idea-sec': (el) => { I.choice.section = el.dataset.v; draw(); },
+		'idea-cancel': () => { I.choosing = null; draw(); },
+		'idea-confirm': (el) => { I.confirmed = { day: I.choice.day, section: I.choice.section }; addIdea(parseInt(el.dataset.i, 10), I.confirmed); }
+	});
+
+	B.on('route', (r) => { if (r === 'plan' && S.ui.planNews) { S.ui.planNews = false; renderNav(); } });
+
+	Object.assign(B, { ideasCard, saladToss });
+})(window.Basil);
