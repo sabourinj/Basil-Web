@@ -1,0 +1,128 @@
+#!/bin/sh
+# Starts Basil Web: writes nginx's site and the app's config.js, then runs nginx.
+#
+# Home Assistant add-on (when /data/options.json exists):
+#   Serves ingress on 8099, only to Home Assistant's ingress proxy, so HA's login guards it.
+#   Passes /api to Grocy and adds the API key from the add-on's options, so the browser
+#   never holds a key.
+#
+# Plain container:
+#   Serves port 80 (or $PORT). With GROCY_URL set, passes /api through to Grocy unchanged
+#   and each browser connects with its own API key. Never put a key in the container
+#   itself: anyone who could reach the port would then be signed in to Grocy.
+#   GROCY_PUBLIC_URL is where "Open Grocy" links go (default: GROCY_URL).
+set -eu
+
+WWW=/usr/share/basil
+SITE=/etc/nginx/conf.d/basil.conf
+OPTIONS=/data/options.json
+
+log() { echo "[basil] $*"; }
+
+# Values below are written into nginx's config, so only accept plain URLs and keys
+valid_url() { echo "$1" | grep -Eq '^https?://[A-Za-z0-9._-]+(:[0-9]+)?/?$'; }
+valid_key() { echo "$1" | grep -Eq '^[A-Za-z0-9_-]+$'; }
+
+if [ -f "$OPTIONS" ]; then
+	MODE=addon
+	GROCY_URL=$(jq -r '.grocy_url // ""' "$OPTIONS")
+	API_KEY=$(jq -r '.grocy_api_key // ""' "$OPTIONS")
+	GROCY_LINK=$(jq -r '.grocy_link // ""' "$OPTIONS")
+	LISTEN=8099
+else
+	MODE=container
+	GROCY_URL=${GROCY_URL:-}
+	API_KEY=
+	GROCY_LINK=${GROCY_PUBLIC_URL:-$GROCY_URL}
+	LISTEN=${PORT:-80}
+fi
+GROCY_URL=${GROCY_URL%/}
+
+if [ -n "$GROCY_URL" ] && ! valid_url "$GROCY_URL"; then
+	log "Grocy URL '$GROCY_URL' isn't a plain http(s)://host[:port] address; not passing /api to Grocy."
+	GROCY_URL=
+fi
+if [ -n "$API_KEY" ] && ! valid_key "$API_KEY"; then
+	log "The Grocy API key has characters an API key can't have; ignoring it."
+	API_KEY=
+fi
+
+# ---- config.js: how the app reaches Grocy
+if [ "$MODE" = addon ]; then
+	[ -n "$GROCY_URL" ] || log "Set 'Grocy URL' in the add-on's Configuration tab."
+	[ -n "$API_KEY" ] || log "Set 'Grocy API key' in the add-on's Configuration tab."
+	CONFIG=$(jq -nc --arg link "$GROCY_LINK" '{proxied: true, grocyUrl: $link, grocyUrlIsPanel: true}')
+elif [ -n "$GROCY_URL" ]; then
+	CONFIG=$(jq -nc --arg link "$GROCY_LINK" '{standalone: true, apiBase: "api", grocyUrl: $link}')
+else
+	CONFIG='{"standalone": true}'
+fi
+printf '// Written by basil-start (%s mode)\nwindow.BasilConfig = %s;\n' "$MODE" "$CONFIG" > "$WWW/config.js"
+
+# ---- nginx site
+ACCESS=""
+if [ "$MODE" = addon ]; then
+	ACCESS="allow 172.30.32.2; deny all;"
+fi
+
+API_BLOCK=""
+if [ -n "$GROCY_URL" ]; then
+	# Resolve Grocy's name per request, so Basil starts even while Grocy is down
+	RESOLVER=$(awk '/^nameserver/ { print $2; exit }' /etc/resolv.conf)
+	case "$RESOLVER" in *:*) RESOLVER="[$RESOLVER]" ;; esac
+	KEY_HEADER=""
+	if [ "$MODE" = addon ]; then
+		KEY_HEADER="proxy_set_header GROCY-API-KEY \"$API_KEY\";"
+	fi
+	API_BLOCK="
+	resolver ${RESOLVER:-127.0.0.11} valid=30s ipv6=off;
+
+	location /api/ {
+		set \$grocy $GROCY_URL;
+		proxy_pass \$grocy;
+		proxy_http_version 1.1;
+		proxy_set_header Host \$proxy_host;
+		proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+		# Home Assistant's own cookies are none of Grocy's business
+		proxy_set_header Cookie \"\";
+		$KEY_HEADER
+		proxy_ssl_server_name on;
+		proxy_ssl_verify off;
+		proxy_read_timeout 120s;
+	}"
+fi
+
+cat > "$SITE" <<NGINX
+server {
+	listen $LISTEN default_server;
+	$ACCESS
+
+	root $WWW;
+	index index.html;
+	client_max_body_size 64m;
+	server_tokens off;
+
+	location / {
+		try_files \$uri \$uri/ =404;
+		add_header Cache-Control "no-cache";
+	}
+
+	location = /config.js {
+		add_header Cache-Control "no-store";
+	}
+
+	location /assets/ {
+		expires 7d;
+	}
+$API_BLOCK
+}
+NGINX
+
+if [ -n "$GROCY_URL" ]; then
+	log "Serving on port $LISTEN ($MODE mode), passing /api to $GROCY_URL"
+elif [ "$MODE" = addon ]; then
+	log "Serving on port $LISTEN ($MODE mode), but without a Grocy URL Basil can't load anything"
+else
+	log "Serving on port $LISTEN ($MODE mode); browsers connect to Grocy directly"
+fi
+exec nginx -g 'daemon off;'

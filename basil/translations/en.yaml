@@ -1,0 +1,15 @@
+configuration:
+  grocy_url:
+    name: Grocy URL
+    description: >-
+      How Basil reaches Grocy inside Home Assistant. For the Grocy community add-on this is
+      http://a0d7b954-grocy (or https://a0d7b954-grocy:80 if Grocy's ssl option is on).
+      The Grocy add-on must have a port set under Network.
+  grocy_api_key:
+    name: Grocy API key
+    description: >-
+      An API key from Grocy (wrench menu › Manage API keys). Basil acts as the Grocy user
+      who created it.
+  grocy_link:
+    name: Grocy link
+    description: Where Basil's "Open Grocy" links go. Defaults to the Grocy add-on's panel.

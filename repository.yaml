@@ -1,0 +1,5 @@
+# Home Assistant add-on repository: add this repository's URL under
+# Settings › Add-ons › Add-on store › ⋮ › Repositories.
+name: Basil
+url: https://github.com/sabourinj/basil-web
+maintainer: sabourinj

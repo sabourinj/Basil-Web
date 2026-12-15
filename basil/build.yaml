@@ -1,0 +1,5 @@
+# Home Assistant builds the add-on on the device from this image; nginx's official
+# Alpine image covers both architectures.
+build_from:
+  aarch64: nginx:stable-alpine
+  amd64: nginx:stable-alpine
