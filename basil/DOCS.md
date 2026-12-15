@@ -63,13 +63,15 @@ where Grocy asks you to sign in, and only work where that address does, usually 
 
 ## Camera scanning
 
-The Scan tab and the stock search can read barcodes with the camera. That needs:
+The Scan tab and the stock search can read barcodes with the camera, in any current browser on a
+phone or computer. It needs Home Assistant opened over **https** (for example through Home
+Assistant Cloud or your own certificate): browsers only allow the camera on secure pages, so over
+plain `http://homeassistant.local:8123` the camera option doesn't appear. A USB or Bluetooth
+scanner, or typing the code, works everywhere.
 
-- Home Assistant opened over **https** (for example through Home Assistant Cloud or your own
-  certificate). Browsers only allow the camera on secure pages, so over plain
-  `http://homeassistant.local:8123` the camera option doesn't appear.
-- A browser that can read barcodes: Chrome on Android can; Safari and Firefox can't yet. A USB or
-  Bluetooth scanner, or typing the code, works everywhere.
+Chrome on Android reads barcodes itself. Other browsers use a reader that comes with Basil
+([zxing-wasm](https://github.com/Sec-ant/zxing-wasm)), about 1 MB, downloaded from Basil the first
+time the camera opens.
 
 ## Troubleshooting
 

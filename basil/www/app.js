@@ -1104,12 +1104,16 @@
 	}
 
 	// ---------------------------------------------------------------- camera scanning
-	// Reads barcodes from the camera with the browser's BarcodeDetector, the way the Android
-	// app's camera does: 2-D codes count at once, 1-D codes once two frames in a row agree
-	// (to rule out a misread), and the same code counts again only after a short wait.
+	// Reads barcodes from the camera the way the Android app's camera does: 2-D codes count
+	// at once, 1-D codes once two frames in a row agree (to rule out a misread), and the same
+	// code counts again only after a short wait. The browser's own BarcodeDetector reads them
+	// where there is one (Chrome on Android); elsewhere zxing-wasm, shipped with Basil in
+	// assets/, does, loaded the first time the camera opens.
 
 	const CAM_FORMATS = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'code_93', 'itf', 'qr_code', 'data_matrix'];
 	const CAM_2D = ['qr_code', 'data_matrix'];
+	const ZXING = ASSETS + 'zxing-3.1.9/';
+	const ZXING_FORMATS = ['EAN13', 'EAN8', 'UPCA', 'UPCE', 'Code128', 'Code39', 'Code93', 'ITF', 'QRCode', 'DataMatrix'];
 	// From when the last scan finished: several of one product can be scanned in a row
 	const SAME_CODE_REPEAT_MS = 2000;
 	const POPUP_TIMEOUT_MS = 30000;
@@ -1124,7 +1128,7 @@
 	{
 		if (!window.isSecureContext) return 'Scanning with the camera needs Basil opened over https.';
 		if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return 'This browser can’t use a camera.';
-		if (!('BarcodeDetector' in window)) return 'This browser can’t read barcodes from a camera. Chrome on Android can.';
+		if (!('BarcodeDetector' in window) && typeof WebAssembly !== 'object') return 'This browser can’t read barcodes from a camera.';
 		return '';
 	}
 
@@ -1134,14 +1138,68 @@
 		{
 			detectorPromise = (async () =>
 			{
-				const supported = await window.BarcodeDetector.getSupportedFormats();
-				const formats = CAM_FORMATS.filter((f) => supported.includes(f));
-				if (!formats.length) throw new Error('This browser can’t read barcodes from a camera.');
-				return new window.BarcodeDetector({ formats });
+				if ('BarcodeDetector' in window)
+				{
+					const supported = await window.BarcodeDetector.getSupportedFormats().catch(() => []);
+					const formats = CAM_FORMATS.filter((f) => supported.includes(f));
+					if (formats.length) return new window.BarcodeDetector({ formats });
+				}
+				return zxingDetector();
 			})();
 			detectorPromise.catch(() => { detectorPromise = null; });
 		}
 		return detectorPromise;
+	}
+
+	function loadScript(src)
+	{
+		return new Promise((resolve, reject) =>
+		{
+			const el = document.createElement('script');
+			el.src = src;
+			el.onload = resolve;
+			el.onerror = () => reject(new Error('Basil’s barcode reader couldn’t load.'));
+			document.head.append(el);
+		});
+	}
+
+	// zxing-wasm behind the same detect(video) as BarcodeDetector
+	async function zxingDetector()
+	{
+		if (!window.ZXingWASM) await loadScript(ZXING + 'zxing-reader.js');
+		const Z = window.ZXingWASM;
+		// Basil's own copy of the WebAssembly, not the library's default CDN
+		await Z.prepareZXingModule({
+			overrides: { locateFile: (path, prefix) => (path.endsWith('.wasm') ? ZXING + path : prefix + path) },
+			fireImmediately: true
+		});
+		const canvas = document.createElement('canvas');
+		const ctx = canvas.getContext('2d', { willReadFrequently: true });
+		return {
+			async detect(video)
+			{
+				// Frames past 1280 pixels wide only slow the reader down
+				const scale = Math.min(1, 1280 / video.videoWidth);
+				const w = Math.round(video.videoWidth * scale), h = Math.round(video.videoHeight * scale);
+				if (canvas.width !== w || canvas.height !== h)
+				{
+					canvas.width = w;
+					canvas.height = h;
+				}
+				ctx.drawImage(video, 0, 0, w, h);
+				const results = await Z.readBarcodes(ctx.getImageData(0, 0, w, h), { formats: ZXING_FORMATS, maxNumberOfSymbols: 4 });
+				return results.filter((r) => r.isValid && r.text).map((r) =>
+				{
+					const pts = r.position ? [r.position.topLeft, r.position.topRight, r.position.bottomRight, r.position.bottomLeft] : [];
+					const xs = pts.map((pt) => pt.x / scale), ys = pts.map((pt) => pt.y / scale);
+					return {
+						rawValue: r.text,
+						format: /QRCode/.test(r.format) ? 'qr_code' : /DataMatrix/.test(r.format) ? 'data_matrix' : r.format,
+						boundingBox: pts.length ? { x: Math.min(...xs), y: Math.min(...ys), width: Math.max(...xs) - Math.min(...xs), height: Math.max(...ys) - Math.min(...ys) } : null
+					};
+				});
+			}
+		};
 	}
 
 	function cameraErrorText(e)
@@ -1375,7 +1433,7 @@
 		if (!code) return;
 		try
 		{
-			const r = await get(`/stock/products/by-barcode/${encodeURIComponent(code)}`);
+			const r = (await productByBarcode(code)).info;
 			openProduct(r.product.id);
 		}
 		catch (e)
@@ -1470,6 +1528,23 @@
 			</div>`;
 	}
 
+	// Looks a barcode up. A UPC-A code reads as 12 digits but is often stored as its 13-digit
+	// EAN form (a leading 0), or the other way round, so the other form is tried too.
+	async function productByBarcode(code)
+	{
+		const at = (c) => get(`/stock/products/by-barcode/${encodeURIComponent(c)}`).then((r) => ({ code: c, info: r }));
+		try
+		{
+			return await at(code);
+		}
+		catch (e)
+		{
+			const other = /^\d{12}$/.test(code) ? '0' + code : /^0\d{12}$/.test(code) ? code.slice(1) : null;
+			if (!other || !/not.*found|no product/i.test(e.message)) throw e;
+			return at(other).catch(() => { throw e; });
+		}
+	}
+
 	async function doScan(code)
 	{
 		code = code.trim();
@@ -1478,7 +1553,9 @@
 		const entry = { code, time: new Date().toLocaleTimeString(C.locale, { hour: '2-digit', minute: '2-digit' }), verb: mode.verb };
 		try
 		{
-			const before = await get(`/stock/products/by-barcode/${encodeURIComponent(code)}`);
+			const found = await productByBarcode(code);
+			const before = found.info;
+			code = found.code;
 			const body = { amount: 1 };
 			const p = before.product;
 			if (mode.id === 'purchase' && p.default_best_before_days > 0)

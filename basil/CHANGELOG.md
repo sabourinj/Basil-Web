@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0
+
+- Camera scanning in every current browser, not just Chrome on Android: where the browser can't
+  read barcodes itself, Basil uses its own reader (zxing-wasm, about 1 MB, loaded the first time
+  the camera opens).
+- A UPC barcode is found whether Grocy has it as 12 digits or as 13 with a leading 0.
+
 ## 0.2.1
 
 - Updates now reach browsers straight away, even behind Cloudflare, which keeps `.js` and `.css`
