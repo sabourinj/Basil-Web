@@ -1,5 +1,5 @@
 #!/bin/sh
-# Starts Basil Web: writes nginx's site and the app's config.js, then runs nginx.
+# Starts Basil Web: writes nginx's config and the app's config.js, then runs nginx.
 #
 # Home Assistant add-on (when /data/options.json exists):
 #   Serves ingress on 8099, only to Home Assistant's ingress proxy, so HA's login guards it.
@@ -14,7 +14,8 @@
 set -eu
 
 WWW=/usr/share/basil
-SITE=/etc/nginx/conf.d/basil.conf
+CONF_DIR=/etc/basil
+CONF=$CONF_DIR/nginx.conf
 OPTIONS=/data/options.json
 
 log() { echo "[basil] $*"; }
@@ -59,7 +60,8 @@ else
 fi
 printf '// Written by basil-start (%s mode)\nwindow.BasilConfig = %s;\n' "$MODE" "$CONFIG" > "$WWW/config.js"
 
-# ---- nginx site
+# ---- nginx: a complete config of Basil's own, so it doesn't depend on how the
+# base image lays out nginx's folders
 ACCESS=""
 if [ "$MODE" = addon ]; then
 	ACCESS="allow 172.30.32.2; deny all;"
@@ -92,7 +94,23 @@ if [ -n "$GROCY_URL" ]; then
 	}"
 fi
 
-cat > "$SITE" <<NGINX
+mkdir -p "$CONF_DIR"
+cat > "$CONF" <<NGINX
+worker_processes 1;
+pid /tmp/basil-nginx.pid;
+error_log /dev/stderr warn;
+
+events {
+	worker_connections 256;
+}
+
+http {
+	include /etc/nginx/mime.types;
+	default_type application/octet-stream;
+	access_log off;
+	sendfile on;
+	server_tokens off;
+
 server {
 	listen $LISTEN default_server;
 	$ACCESS
@@ -100,7 +118,6 @@ server {
 	root $WWW;
 	index index.html;
 	client_max_body_size 64m;
-	server_tokens off;
 
 	location / {
 		try_files \$uri \$uri/ =404;
@@ -116,6 +133,7 @@ server {
 	}
 $API_BLOCK
 }
+}
 NGINX
 
 if [ -n "$GROCY_URL" ]; then
@@ -125,4 +143,4 @@ elif [ "$MODE" = addon ]; then
 else
 	log "Serving on port $LISTEN ($MODE mode); browsers connect to Grocy directly"
 fi
-exec nginx -g 'daemon off;'
+exec nginx -c "$CONF" -g 'daemon off;'
