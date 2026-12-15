@@ -1,5 +1,5 @@
 name: Basil
-version: "0.1.1"
+version: "0.1.2"
 slug: basil
 description: A friendlier front end for Grocy - scan, check stock, plan meals and shop
 url: https://github.com/sabourinj/basil-web
@@ -8,7 +8,7 @@ arch:
   - amd64
 ingress: true
 ingress_port: 8099
-panel_icon: mdi:leaf
+panel_icon: mdi:sprout
 panel_title: Basil
 options:
   grocy_url: http://a0d7b954-grocy
