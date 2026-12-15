@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.1
+
+- Updates now reach browsers straight away, even behind Cloudflare, which keeps `.js` and `.css`
+  files for hours whatever Basil asks: the app's files get a new address whenever they change.
+
 ## 0.2.0
 
 - Camera scanning: tap the box on the Scan tab to read barcodes with the camera, one after another,

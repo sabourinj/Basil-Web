@@ -66,6 +66,14 @@ else
 fi
 printf '// Written by basil-start (%s mode)\nwindow.BasilConfig = %s;\n' "$MODE" "$CONFIG" > "$WWW/config.js"
 
+# Give the app's files new addresses whenever they change, so an update reaches browsers
+# even through caches that ignore Basil's no-cache header (Cloudflare holds .js and .css
+# for hours by default)
+for f in config.js app.js basil.css; do
+	v=$(md5sum "$WWW/$f" | cut -c1-10)
+	sed -i -E "s#\"$f(\?v=[0-9a-f]*)?\"#\"$f?v=$v\"#" "$WWW/index.html"
+done
+
 # ---- nginx: a complete config of Basil's own, so it doesn't depend on how the
 # base image lays out nginx's folders
 ACCESS=""
