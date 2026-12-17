@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.7
+
+- Meal pictures on a wide Plan show the middle of the picture, not just its top.
+
 ## 0.4.6
 
 - The salad that tosses while Gemini thinks up meal ideas is drawn in the theme's colours, so it no longer vanishes

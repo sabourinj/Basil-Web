@@ -673,6 +673,9 @@ button.card:active {
 	overflow: hidden;
 	background: var(--sunken);
 	display: grid;
+	/* One cell exactly the thumb's size: without it the row grows to the picture's own height
+	   and a wide thumb shows only the top of a tall picture */
+	grid-template: minmax(0, 1fr) / minmax(0, 1fr);
 	place-items: center;
 	color: var(--text-2);
 	font-weight: 800;
