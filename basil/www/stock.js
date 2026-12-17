@@ -2,7 +2,7 @@
 (function (B)
 {
 	'use strict';
-	const { C, S, LINKS, U, NEVER, get, post, put, del, esc, $, nf, byName, debounce, icon, thumb, iso, parseDay, today, addDays, daysUntil, fmtDay,
+	const { C, S, LINKS, U, NEVER, get, post, put, del, esc, $, nf, byName, debounce, icon, groupIcon, thumb, iso, parseDay, today, addDays, daysUntil, fmtDay,
 		loc, grp, qu, amountText, loadStock, refresh, dueInfo, productRows, matchesQuery, realDate, stripHtml, putEntry, topbar, renderView,
 		openSheet, closeSheet, toast, actions, prefs, setPref, labels, printEntry, printProduct, confirmDialog, pickDialog, dialog, dateDialog,
 		productPictureUrl, viewPhoto, choosePhoto, setProductPicture, qrSvg, buzz } = B;
@@ -95,32 +95,32 @@
 		const forGroups = scoped(matching, 'group');
 		const groups = S.data.groups.filter((g) => S.ui.group == g.id || forGroups.some((r) => r.p.product_group_id == g.id));
 		const ungrouped = forGroups.some((r) => !r.p.product_group_id);
+		// Groups get cards like the locations', each with an icon guessed from its name, as on Android
+		const groupTiles = [{ act: 'group', id: 'all', name: 'All groups', ic: icon('archive'), rows: forGroups }]
+			.concat(groups.map((g) => ({ act: 'group', id: String(g.id), name: g.name, ic: groupIcon(g.name), rows: forGroups.filter((r) => r.p.product_group_id == g.id) })))
+			.concat(ungrouped || S.ui.group === UNGROUPED ? [{ act: 'group', id: UNGROUPED, name: 'Ungrouped', ic: groupIcon(''), rows: forGroups.filter((r) => !r.p.product_group_id) }] : []);
+		const tile = (t) =>
+		{
+			const low = t.rows.filter((r) => r.low).length;
+			const on = t.act === 'group' ? String(S.ui.group) === t.id : S.ui.loc === t.id;
+			return `<button class="loc-tile ${t.act === 'group' ? 'group-tile' : ''} ${on ? 'active' : ''}" data-act="${t.act || 'loc'}" data-id="${t.id}">
+				<div class="name">${t.ic}<span>${esc(t.name)}</span></div>
+				<div class="num">${t.rows.length}${low ? `<span class="low">${low} low</span>` : ''}</div>
+			</button>`;
+		};
 		const lowCount = all.filter((r) => r.low).length;
 		const dueCount = all.filter((r) => r.amount > 0 && r.due && r.due.level !== 'ok').length;
 		const sort = SORTS.find((x) => x.id === prefs.sort) || SORTS[0];
 
 		dyn.innerHTML = `
-			<div class="scroller">
-				${tiles.map((t) =>
-				{
-					const low = t.rows.filter((r) => r.low).length;
-					return `<button class="loc-tile ${S.ui.loc === t.id ? 'active' : ''}" data-act="loc" data-id="${t.id}">
-						<div class="name">${t.ic}${esc(t.name)}</div>
-						<div class="num">${t.rows.length}${low ? `<span class="low">${low} low</span>` : ''}</div>
-					</button>`;
-				}).join('')}
-			</div>
+			<div class="scroller">${tiles.map(tile).join('')}</div>
 			<div class="scroller">
 				<button class="chip" data-act="toggle-all">${icon(S.ui.showAll ? 'box' : 'checkCircle')}${S.ui.showAll ? 'All items' : 'In stock'} ${icon('swap')}</button>
 				<button class="chip ${S.ui.onlyDue ? 'on' : ''}" data-act="only-due">${icon('clock')}Due soon (${dueCount})</button>
 				<button class="chip ${S.ui.onlyLow ? 'on' : ''}" data-act="only-low">${icon('alert')}Low stock (${lowCount})</button>
 				<button class="chip" data-act="stock-sort">${icon('sort')}${esc(sort.label)}</button>
 			</div>
-			${groups.length || ungrouped ? `<div class="scroller">
-				<button class="chip ${S.ui.group === 'all' ? 'on' : ''}" data-act="group" data-id="all">All groups</button>
-				${groups.map((g) => `<button class="chip ${S.ui.group == g.id ? 'on' : ''}" data-act="group" data-id="${g.id}">${esc(g.name)}</button>`).join('')}
-				${ungrouped || S.ui.group === UNGROUPED ? `<button class="chip ${S.ui.group === UNGROUPED ? 'on' : ''}" data-act="group" data-id="${UNGROUPED}">Ungrouped</button>` : ''}
-			</div>` : ''}`;
+			${groups.length || ungrouped ? `<div class="scroller">${groupTiles.map(tile).join('')}</div>` : ''}`;
 		dyn.querySelectorAll('.scroller').forEach((s, i) => { s.scrollLeft = keepScroll[i] || 0; });
 
 		const rows = sortRows(scoped(matching));
@@ -221,7 +221,7 @@
 		}
 		const sections = [
 			locs.length && { title: 'Locations', html: locs.map((l) => { const n = count((r) => rowLocs(r).includes(String(l.id))); return `<button class="sugg" data-act="sugg-loc" data-id="${l.id}">${locIcon(l)}<span>${mark(l.name, q)}<small>${n} product${n === 1 ? '' : 's'}</small></span></button>`; }).join('') },
-			groups.length && { title: 'Product groups', html: groups.map((g) => { const n = count((r) => r.p.product_group_id == g.id); return `<button class="sugg" data-act="sugg-group" data-id="${g.id}">${icon('group')}<span>${mark(g.name, q)}<small>${n} product${n === 1 ? '' : 's'}</small></span></button>`; }).join('') },
+			groups.length && { title: 'Product groups', html: groups.map((g) => { const n = count((r) => r.p.product_group_id == g.id); return `<button class="sugg" data-act="sugg-group" data-id="${g.id}">${groupIcon(g.name)}<span>${mark(g.name, q)}<small>${n} product${n === 1 ? '' : 's'}</small></span></button>`; }).join('') },
 			products.length && { title: 'Products', html: products.map((p) =>
 			{
 				const r = S.data.rowsById.get(String(p.id));

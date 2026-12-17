@@ -65,7 +65,8 @@
 			<div class="section-label">Meal planner</div>
 			${secs.map((s, i) => row({ act: 'set-section', id: s.id, icon: 'utensils', label: s.name || '(no name)', sub: s.time_info || '',
 				arrows: `<span class="arrows"><i data-act="set-section-move" data-id="${s.id}" data-n="-1" class="${i ? '' : 'off'}">${icon('chevU')}</i><i data-act="set-section-move" data-id="${s.id}" data-n="1" class="${i < secs.length - 1 ? '' : 'off'}">${icon('chevD')}</i></span>` })).join('')}
-			${row({ act: 'set-section', id: '', icon: 'plus', label: 'Add meal' })}`;
+			${row({ act: 'set-section', id: '', icon: 'plus', label: 'Add meal' })}
+			${row({ act: 'set-plan-days', icon: 'calendar', label: 'Days to show', value: `${prefs.planDays || 3} day${prefs.planDays == 1 ? '' : 's'}`, sub: 'How many days Plan shows at a time' })}`;
 		out.ai = `
 			<div class="section-label">Intelligence</div>
 			${row({ act: 'set-ai', icon: 'sparkle', label: 'Gemini AI', sub: 'Fills in new products, estimates prices and due dates, and suggests meals', toggle: aiReady() })}
@@ -321,6 +322,15 @@
 		{
 			const v = await pickDialog({ title: 'Sort order', items: Object.entries(SORTS).map(([k, l]) => ({ value: k, label: l, right: k === prefs.sort ? '✓' : '' })) });
 			if (v) { setPref('sort', v); draw(); renderView(); }
+		},
+		'set-plan-days': async () =>
+		{
+			const v = await pickDialog({ title: 'Days to show', items: [1, 3, 5, 7].map((n) => ({ value: String(n), label: n === 1 ? '1 day' : `${n} days`, right: n == (prefs.planDays || 3) ? '✓' : '' })) });
+			if (!v) return;
+			setPref('planDays', parseInt(v, 10));
+			S.ui.weekOffset = 0;
+			draw();
+			if (S.route === 'plan') B.loadPlan().then(renderView).catch(() => {});
 		},
 		'set-loc': (el) => editLocation(el.dataset.id),
 		'set-group': (el) => editGroup(el.dataset.id),

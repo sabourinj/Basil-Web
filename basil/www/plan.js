@@ -1,20 +1,22 @@
-/* Basil Web: the Plan tab. Seven days from today, as in Basil for Android. Loaded after app.js
+/* Basil Web: the Plan tab. A few days from today (Settings › Meal planner says how many). Loaded after app.js
  * (the shared core, Basil) and stock.js. */
 (function (B)
 {
 	'use strict';
 	const { C, S, LINKS, U, get, post, put, del, esc, $, nf, b64, icon, thumb, recipeThumb, imgTag, iso, parseDay, today, addDays, daysUntil, fmtDay,
-		amountText, quName, topbar, renderView, openSheet, closeSheet, toast, actions, confirmDialog, dialog, viewPhoto, flagged, ufv, aiReady } = B;
+		amountText, quName, topbar, renderView, openSheet, closeSheet, toast, actions, prefs, confirmDialog, dialog, viewPhoto, flagged, ufv, aiReady } = B;
 
 	// ---------------------------------------------------------------- loading
 
-	const start = () => addDays(today(), (S.ui.weekOffset || 0) * 7);
+	// How many days Plan shows at a time, and where the page shown starts
+	const span = () => ([1, 3, 5, 7].includes(+prefs.planDays) ? +prefs.planDays : 3);
+	const start = () => addDays(today(), (S.ui.weekOffset || 0) * span());
 
 	async function loadPlan()
 	{
 		const s = start();
 		const [plan, recipes, sections, fulfillment] = await Promise.all([
-			get(`/objects/meal_plan?query[]=day>=${iso(addDays(s, -1))}&query[]=day<=${iso(addDays(s, 6))}`),
+			get(`/objects/meal_plan?query[]=day>=${iso(addDays(s, -1))}&query[]=day<=${iso(addDays(s, span() - 1))}`),
 			get('/objects/recipes'),
 			get('/objects/meal_plan_sections'),
 			get('/recipes/fulfillment').catch(() => [])
@@ -138,9 +140,13 @@
 	{
 		const s = start();
 		const off = S.ui.weekOffset || 0;
-		const titleText = off === 0 ? 'Next 7 days' : off === -1 ? 'Last 7 days' : off === 1 ? 'The 7 days after' : 'From ' + fmtDay(s, { weekday: 'short', month: 'short', day: 'numeric' });
-		const end = addDays(s, 6);
-		const range = s.getMonth() === end.getMonth() ? `${fmtDay(s)} – ${end.getDate()}` : `${fmtDay(s)} – ${fmtDay(end)}`;
+		const n = span();
+		const nDays = n === 1 ? 'day' : `${n} days`;
+		const titleText = n === 1 && Math.abs(off) <= 1 ? ['Yesterday', 'Today', 'Tomorrow'][off + 1]
+			: off === 0 ? `Next ${nDays}` : off === -1 ? `Last ${nDays}` : off === 1 ? `The ${nDays} after` : 'From ' + fmtDay(s, { weekday: 'short', month: 'short', day: 'numeric' });
+		const end = addDays(s, n - 1);
+		const range = n === 1 ? fmtDay(s, { weekday: 'long', month: 'short', day: 'numeric' })
+			: s.getMonth() === end.getMonth() ? `${fmtDay(s)} – ${end.getDate()}` : `${fmtDay(s)} – ${fmtDay(end)}`;
 
 		// Leftovers still good, and the next open meals to put them and ideas in
 		const slots = off === 0 ? openMeals(2) : [];
@@ -160,7 +166,7 @@
 
 		const yesterday = off === 0 ? entriesOn(iso(addDays(today(), -1))).filter((m) => m.done != 1 && entryInfo(m)) : [];
 		let any = false;
-		const days = Array.from({ length: 7 }, (_, i) => iso(addDays(s, i))).map((day) =>
+		const days = Array.from({ length: n }, (_, i) => iso(addDays(s, i))).map((day) =>
 		{
 			const es = entriesOn(day);
 			if (es.length) any = true;
@@ -192,17 +198,17 @@
 		v.innerHTML = `
 			${topbar('Plan', LINKS ? `<a class="icon-btn" href="${U('/mealplan')}" title="Edit the meal plan in Grocy">${icon('external')}</a>` : '')}
 			<div class="week-nav" id="week-nav">
-				<button class="icon-btn" data-act="week" data-id="-1" title="Previous 7 days">${icon('chevL')}</button>
+				<button class="icon-btn" data-act="week" data-id="-1" title="Previous ${nDays}">${icon('chevL')}</button>
 				<button class="label" data-act="week-today" ${off ? '' : 'disabled'}><b>${esc(titleText)}</b><span>${esc(range)}${off ? ' · tap for today' : ''}</span></button>
-				<button class="icon-btn" data-act="week" data-id="1" title="Next 7 days">${icon('chevR')}</button>
+				<button class="icon-btn" data-act="week" data-id="1" title="Next ${nDays}">${icon('chevR')}</button>
 			</div>
 			${yesterday.length ? `
 			<div class="card yesterday">
 				<b>Yesterday · not marked done</b>
 				${yesterday.map((m) => `<div class="row"><span>${esc(entryInfo(m).title)}</span><button class="btn" data-act="meal-done" data-id="${m.id}">${icon('check')}Done</button></div>`).join('')}
 			</div>` : ''}
-			${!any && !place.size ? `<div class="empty">${icon('utensils')}<div>Nothing planned for these 7 days. Plan meals here or in Grocy's meal planner.</div></div>` : ''}
-			<div class="week-grid" id="week-grid">${days}</div>
+			${!any && !place.size ? `<div class="empty">${icon('utensils')}<div>Nothing planned for ${n === 1 ? 'this day' : `these ${nDays}`}. Plan meals here or in Grocy's meal planner.</div></div>` : ''}
+			<div class="week-grid days-${n}" id="week-grid" style="--days:${n}">${days}</div>
 			${S.ui.makeOpen ? '' : ''}`;
 		attachSwipe($('#week-grid'));
 	}

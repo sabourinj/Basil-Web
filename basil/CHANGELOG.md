@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.3
+
+- Stock's product groups are cards like the locations, with how many products each has and how many are low,
+  and an icon picked from the group's name as on Android (a loaf for Bread & Bakery, a snowflake for Frozen Foods).
+- Plan shows 3 days at a time by default, side by side on a wider screen. Settings › Meal planner ›
+  **Days to show** picks 1, 3, 5 or 7.
+
 ## 0.4.2
 
 - Icons now match Basil for Android: Google's Material Icons, filled, with the open tab's icon filled and the
