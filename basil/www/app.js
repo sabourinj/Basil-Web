@@ -74,7 +74,7 @@
 	const flag = (name) => C.featureFlags['GROCY_FEATURE_FLAG_' + name] !== false;
 	C.dueSoonDays = parseInt(C.userSettings.stock_due_soon_days || 5, 10);
 	const NEVER = '2999-12-31';
-	const VERSION = '0.4.8';
+	const VERSION = '0.4.9';
 
 	// ---------------------------------------------------------------- this device's settings
 	// Kept in this browser, like the Android app keeps them on the device
@@ -1064,11 +1064,12 @@
 		if (!side) return;
 		side.innerHTML = `
 			<a class="brand" href="#/stock" aria-label="Basil">${brandMark()}</a>
-			${NAV.map((n) => `<a class="nav-item ${S.route === n.id ? 'active' : ''}" href="#/${n.id}">${navIcon(n.icon, S.route === n.id)}<span>${n.label}</span>${n.id === 'shop' && badge ? `<span class="count">${badge}</span>` : ''}${n.id === 'plan' && S.ui.planNews ? NEWS : ''}</a>`).join('')}
+			${NAV.filter((n) => n.id !== 'more').map((n) => `<a class="nav-item ${S.route === n.id ? 'active' : ''}" href="#/${n.id}">${navIcon(n.icon, S.route === n.id)}<span>${n.label}</span>${n.id === 'shop' && badge ? `<span class="count">${badge}</span>` : ''}${n.id === 'plan' && S.ui.planNews ? NEWS : ''}</a>`).join('')}
 			${LINKS ? `<div class="nav-label">In Grocy</div>
-			${CLASSIC.slice(0, -1).map((n) => `<a class="nav-item" href="${U(n.href)}">${icon(n.icon)}<span>${n.label}</span></a>`).join('')}
+			${CLASSIC.slice(0, -1).map((n) => `<a class="nav-item" href="${U(n.href)}">${icon(n.icon)}<span>${n.label}</span></a>`).join('')}` : ''}
 			<div class="spacer"></div>
-			<a class="nav-item" href="${U(CLASSIC[CLASSIC.length - 1].href)}">${icon('external')}<span>Open Grocy</span></a>` : ''}`;
+			${LINKS ? `<a class="nav-item" href="${U(CLASSIC[CLASSIC.length - 1].href)}">${icon('external')}<span>Open Grocy</span></a>` : ''}
+			${STANDALONE ? `<button class="nav-item" data-act="set-disconnect">${icon('logout')}<span>Disconnect</span></button>` : ''}`;
 		bar.style.gridTemplateColumns = `repeat(${NAV.length}, 1fr)`;
 		bar.innerHTML = NAV.map((n) => `
 			<a class="tab ${S.route === n.id ? 'active' : ''}" href="#/${n.id}">

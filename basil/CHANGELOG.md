@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.9
+
+- The side menu (wider screens) no longer has **More**, which only repeated what the menu already lists. Phones
+  keep it in the tab bar. In the plain Docker container, **Disconnect** moves to the bottom of the side menu.
+
 ## 0.4.8
 
 - Scan is laid out as on Android: the barcode field at the top, the camera filling the screen below it with the
