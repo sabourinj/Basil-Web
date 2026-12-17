@@ -16,11 +16,11 @@
 	const asked = new Set();
 
 	const MODES = [
-		{ id: 'purchase', label: 'Purchase', icon: 'plus', verb: 'Added' },
-		{ id: 'consume', label: 'Consume', icon: 'minus', verb: 'Used' },
+		{ id: 'purchase', label: 'Purchase', icon: 'cart', verb: 'Added' },
+		{ id: 'consume', label: 'Consume', icon: 'dining', verb: 'Used' },
 		{ id: 'open', label: 'Open', icon: 'open', verb: 'Opened' }
 	];
-	const modes = () => (prefs.scanOnly ? MODES.concat([{ id: 'stock', label: 'Stock', icon: 'box', verb: '' }]) : MODES);
+	const modes = () => (prefs.scanOnly ? MODES.concat([{ id: 'stock', label: 'Stock', icon: 'stock', verb: '' }]) : MODES);
 	const mode = () => modes().find((m) => m.id === S.ui.scanMode) || MODES[0];
 	const deviceLoc = () => (prefs.deviceLocation && loc(prefs.deviceLocation)) || null;
 
@@ -178,7 +178,7 @@
 			if (r.stockId) acts.push(`<button class="pill" data-act="r-qty">${icon('plus', 'tiny')}×${nf.format(r.amount)}</button>`);
 			if (labels()) acts.push(`<button class="pill ${r.printing ? 'pulse' : ''}" data-act="r-print">${icon('printer', 'tiny')}Print</button>`);
 			acts.push(`<button class="pill ${r.opened ? 'done' : ''}" data-act="r-open" ${r.opened ? 'disabled' : ''}>${icon(r.opened ? 'check' : 'open', 'tiny')}Open</button>`);
-			if (r.code && !/^grcy:/i.test(r.code)) acts.push(`<button class="pill" data-act="r-link">${icon('link', 'tiny')}Link</button>`);
+			if (r.code && !/^grcy:/i.test(r.code)) acts.push(`<button class="pill" data-act="r-link">${icon('addLink', 'tiny')}Link</button>`);
 		}
 		if ((r.mode === 'consume' || r.mode === 'open') && !r.undone && !r.leftover && !r.transfer)
 		{

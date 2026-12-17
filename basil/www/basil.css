@@ -129,11 +129,18 @@ svg.i {
 	width: 20px;
 	height: 20px;
 	flex: none;
-	stroke: currentColor;
-	fill: none;
-	stroke-width: 2;
-	stroke-linecap: round;
-	stroke-linejoin: round;
+	fill: currentColor;
+}
+
+/* The produce icon: a pepper emoji's shape in the icon's colour, as Basil for Android draws it */
+.i.glyph {
+	display: inline-block;
+	width: 20px;
+	height: 20px;
+	flex: none;
+	background: currentColor;
+	-webkit-mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><text x='12' y='13' font-size='20' text-anchor='middle' dominant-baseline='central'>%F0%9F%AB%91</text></svg>") center / contain no-repeat;
+	mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><text x='12' y='13' font-size='20' text-anchor='middle' dominant-baseline='central'>%F0%9F%AB%91</text></svg>") center / contain no-repeat;
 }
 
 /* Elements with their own display (grids, flex rows, buttons) still hide when asked */
@@ -1180,7 +1187,6 @@ button.card:active {
 	height: 18px;
 	opacity: 0;
 	color: var(--accent-ink);
-	stroke-width: 3;
 }
 
 .check.on {
@@ -1387,7 +1393,6 @@ button.card:active {
 	width: 56px;
 	height: 56px;
 	color: var(--accent);
-	stroke-width: 1.5;
 }
 
 .scan-hero b {
@@ -3432,4 +3437,9 @@ button.set-row:hover {
 		width: 96px;
 		height: 96px;
 	}
+}
+
+.produce-btn .i.glyph {
+	width: 26px;
+	height: 26px;
 }

@@ -54,7 +54,7 @@
 			${listOpen ? `
 			<div class="scroller" style="margin-bottom:6px">
 				<button class="chip" data-act="shop-add">${icon('plus')}Add item</button>
-				<button class="chip" data-act="shop-notes">${icon('note')}Notes${hasNotes ? '<span class="dot"></span>' : ''}</button>
+				<button class="chip" data-act="shop-notes">${icon('editNote')}Notes${hasNotes ? '<span class="dot"></span>' : ''}</button>
 				<button class="chip" data-act="shop-clear" ${done.length ? '' : 'disabled'}>${icon('checks')}Clear done (${done.length})</button>
 				${lowRows.length ? `<button class="chip" data-act="shop-low">${icon('listPlus')}Add low stock</button>` : ''}
 				${LINKS ? `<a class="chip" href="${U('/shoppinglist?list=' + S.ui.listId)}">${icon('external')}Open in Grocy</a>` : ''}

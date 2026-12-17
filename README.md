@@ -137,8 +137,9 @@ Basil Web does what Basil for Android does, with these differences:
 
 ## 📄 License
 
-MIT. Plus Jakarta Sans and JetBrains Mono are under the SIL Open Font License 1.1
-(`basil/www/assets/fonts/PlusJakartaSans-OFL.txt`). The Basil logo and icons are from Basil for Android.
+MIT. Interface icons are Google's [Material Icons](https://github.com/google/material-design-icons) (Apache 2.0).
+Plus Jakarta Sans and JetBrains Mono are under the SIL Open Font License 1.1
+(`basil/www/assets/fonts/PlusJakartaSans-OFL.txt`). The Basil logo and the Stock icon are from Basil for Android.
 The camera's barcode reader and the QR code writer are [zxing-wasm](https://github.com/Sec-ant/zxing-wasm) 3.1.9 (MIT,
 `basil/www/assets/zxing-3.1.9/LICENSE.txt`), built on [zxing-cpp](https://github.com/zxing-cpp/zxing-cpp) (Apache 2.0).
 The scan sounds are from Kenney's *Interface Sounds* (CC0). PLU codes are from the IFPS list, as in Basil for Android.

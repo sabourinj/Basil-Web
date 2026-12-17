@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.2
+
+- Icons now match Basil for Android: Google's Material Icons, filled, with the open tab's icon filled and the
+  others outlined, plus Android's own Stock icon (cereal box and can) and its pepper for Produce.
+
 ## 0.4.1
 
 - Fixed an empty bar under the stock search (the hidden suggestions box still showed), and the

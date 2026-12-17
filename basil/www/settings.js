@@ -44,21 +44,21 @@
 			<div class="section-label">Scanning</div>
 			${row(Object.assign({ act: 'set-device-loc', icon: 'pin', label: 'Device location' }, dlRow))}
 			${row({ act: 'set-lookup', icon: 'search', label: 'Look up unknown barcodes', value: LOOKUPS.find((l) => l.id === prefs.lookup).label, sub: LOOKUPS.find((l) => l.id === prefs.lookup).sub })}
-			<div class="set-row static"><span class="ico">${icon('clock')}</span><span><b>Scan result stays on screen</b><small>${prefs.resultSeconds ? 'You can always scan before the result clears.' : 'Until you tap X or scan something else'}</small>
+			<div class="set-row static"><span class="ico">${icon('timer')}</span><span><b>Scan result stays on screen</b><small>${prefs.resultSeconds ? 'You can always scan before the result clears.' : 'Until you tap X or scan something else'}</small>
 				<input type="range" min="2" max="11" step="1" value="${prefs.resultSeconds || 11}" data-pref-range="resultSeconds"></span><em>${prefs.resultSeconds ? prefs.resultSeconds + ' s' : 'Forever'}</em></div>
-			${row({ act: 'set-toggle', id: 'sounds', icon: 'zap', label: 'Sounds', sub: 'Errors, labels printing and undo', toggle: prefs.sounds })}
-			${navigator.vibrate ? row({ act: 'set-toggle', id: 'vibration', icon: 'zap', label: 'Vibration', toggle: prefs.vibration }) : ''}
+			${row({ act: 'set-toggle', id: 'sounds', icon: 'volume', label: 'Sounds', sub: 'Errors, labels printing and undo', toggle: prefs.sounds })}
+			${navigator.vibrate ? row({ act: 'set-toggle', id: 'vibration', icon: 'vibrate', label: 'Vibration', toggle: prefs.vibration }) : ''}
 			${row({ act: 'set-toggle', id: 'produce', icon: 'pepper', label: 'Produce without barcodes', sub: 'A button on Scan: pick fruit and vegetables by name or the code on their sticker.', toggle: prefs.produce })}
 			${row({ act: 'set-toggle', id: 'scanOnly', icon: 'scan', label: 'Scan only', sub: 'For a dedicated scanner: just the Scan screen, with no tabs.', toggle: prefs.scanOnly })}`;
 		out.stock = `
 			<div class="section-label">Stock</div>
-			${row({ act: 'set-sort', icon: 'swap', label: 'Sort order', value: SORTS[prefs.sort] || SORTS.smart })}
+			${row({ act: 'set-sort', icon: 'sort', label: 'Sort order', value: SORTS[prefs.sort] || SORTS.smart })}
 			${row({ act: 'theme', icon: S.theme === 'dark' ? 'sun' : 'moon', label: 'Theme', value: S.theme === 'dark' ? 'Dark' : 'Light' })}
 			<div class="set-sub">Locations in Grocy</div>
 			${S.data.locations.map((l) => row({ act: 'set-loc', id: l.id, icon: l.is_freezer == 1 ? 'snow' : 'pin', label: l.name, sub: l.is_freezer == 1 ? 'Freezer' : '' })).join('')}
 			${row({ act: 'set-loc', id: '', icon: 'plus', label: 'Add location' })}
 			<div class="set-sub">Product groups in Grocy</div>
-			${S.data.groups.map((g) => row({ act: 'set-group', id: g.id, icon: 'archive', label: g.name, sub: 'Due dates: ' + (STRATEGIES[ufv(g, 'expiration_strategy') || 'ai_estimate'] || ufv(g, 'expiration_strategy')) })).join('')}
+			${S.data.groups.map((g) => row({ act: 'set-group', id: g.id, icon: 'group', label: g.name, sub: 'Due dates: ' + (STRATEGIES[ufv(g, 'expiration_strategy') || 'ai_estimate'] || ufv(g, 'expiration_strategy')) })).join('')}
 			${row({ act: 'set-group', id: '', icon: 'plus', label: 'Add product group' })}`;
 		const secs = S.data.sections.filter((s) => s.id != -1);
 		out.plan = `
@@ -77,7 +77,7 @@
 			${row({ act: 'set-sync', icon: 'refresh', label: 'Sync now' })}
 			${STANDALONE ? row({ act: 'set-disconnect', icon: 'logout', label: 'Disconnect' }) : ''}
 			<div class="section-label">About</div>
-			${row({ icon: 'leaf', label: 'Basil Web', sub: `Version ${B.VERSION} · sounds by Kenney (CC0) · barcode reading by zxing-wasm (MIT) · PLU codes from IFPS` })}`;
+			${row({ icon: 'info', label: 'Basil Web', sub: `Version ${B.VERSION} · sounds by Kenney (CC0) · barcode reading by zxing-wasm (MIT) · PLU codes from IFPS` })}`;
 		return out;
 	}
 

@@ -114,7 +114,7 @@
 				<button class="chip" data-act="toggle-all">${icon(S.ui.showAll ? 'box' : 'checkCircle')}${S.ui.showAll ? 'All items' : 'In stock'} ${icon('swap')}</button>
 				<button class="chip ${S.ui.onlyDue ? 'on' : ''}" data-act="only-due">${icon('clock')}Due soon (${dueCount})</button>
 				<button class="chip ${S.ui.onlyLow ? 'on' : ''}" data-act="only-low">${icon('alert')}Low stock (${lowCount})</button>
-				<button class="chip" data-act="stock-sort">${icon('swap')}${esc(sort.label)}</button>
+				<button class="chip" data-act="stock-sort">${icon('sort')}${esc(sort.label)}</button>
 			</div>
 			${groups.length || ungrouped ? `<div class="scroller">
 				<button class="chip ${S.ui.group === 'all' ? 'on' : ''}" data-act="group" data-id="all">All groups</button>
@@ -221,7 +221,7 @@
 		}
 		const sections = [
 			locs.length && { title: 'Locations', html: locs.map((l) => { const n = count((r) => rowLocs(r).includes(String(l.id))); return `<button class="sugg" data-act="sugg-loc" data-id="${l.id}">${locIcon(l)}<span>${mark(l.name, q)}<small>${n} product${n === 1 ? '' : 's'}</small></span></button>`; }).join('') },
-			groups.length && { title: 'Product groups', html: groups.map((g) => { const n = count((r) => r.p.product_group_id == g.id); return `<button class="sugg" data-act="sugg-group" data-id="${g.id}">${icon('archive')}<span>${mark(g.name, q)}<small>${n} product${n === 1 ? '' : 's'}</small></span></button>`; }).join('') },
+			groups.length && { title: 'Product groups', html: groups.map((g) => { const n = count((r) => r.p.product_group_id == g.id); return `<button class="sugg" data-act="sugg-group" data-id="${g.id}">${icon('group')}<span>${mark(g.name, q)}<small>${n} product${n === 1 ? '' : 's'}</small></span></button>`; }).join('') },
 			products.length && { title: 'Products', html: products.map((p) =>
 			{
 				const r = S.data.rowsById.get(String(p.id));
@@ -540,7 +540,7 @@
 		const r = await dialog(`
 			<h3>${nf.format(b.amount)} ${b.open ? 'opened' : 'sealed'}</h3>
 			<label class="dlg-label">Due date</label>
-			<button class="btn block" data-due>${icon('calendar')}<span>${esc(fmt(due))}</span></button>
+			<button class="btn block" data-due>${icon('editDate')}<span>${esc(fmt(due))}</span></button>
 			<label class="dlg-label">Location</label>
 			<div class="chips">${S.data.locations.map((l) => `<button class="chip ${String(l.id) === lid ? 'on' : ''}" data-loc="${l.id}">${locIcon(l)}${esc(l.name)}</button>`).join('')}</div>
 			<div class="dlg-btns"><button class="btn" data-dlg="cancel">Cancel</button><button class="btn primary" data-dlg="ok" disabled>Save</button></div>`, (box) =>
