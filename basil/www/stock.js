@@ -87,40 +87,40 @@
 		const q = S.ui.q.trim();
 		const matching = all.filter((r) => matchesQuery(r, q));
 
-		// Location tiles count what the group and search leave; group chips what the location leaves
+		// As on Android: product groups are the big cards, and the locations are chips after the filters.
+		// Location chips count what the group and search leave; group cards what the location leaves
 		const forLocs = scoped(matching, 'loc');
 		const locs = S.data.locations.filter((l) => S.ui.loc === String(l.id) || forLocs.some((r) => rowLocs(r).includes(String(l.id))));
-		const tiles = [{ id: 'all', name: 'All', ic: icon('archive'), rows: forLocs }]
-			.concat(locs.map((l) => ({ id: String(l.id), name: l.name, ic: locIcon(l), rows: forLocs.filter((r) => rowLocs(r).includes(String(l.id))) })));
 		const forGroups = scoped(matching, 'group');
 		const groups = S.data.groups.filter((g) => S.ui.group == g.id || forGroups.some((r) => r.p.product_group_id == g.id));
 		const ungrouped = forGroups.some((r) => !r.p.product_group_id);
-		// Groups get cards like the locations', each with an icon guessed from its name, as on Android
-		const groupTiles = [{ act: 'group', id: 'all', name: 'All groups', ic: icon('archive'), rows: forGroups }]
-			.concat(groups.map((g) => ({ act: 'group', id: String(g.id), name: g.name, ic: groupIcon(g.name), rows: forGroups.filter((r) => r.p.product_group_id == g.id) })))
-			.concat(ungrouped || S.ui.group === UNGROUPED ? [{ act: 'group', id: UNGROUPED, name: 'Ungrouped', ic: groupIcon(''), rows: forGroups.filter((r) => !r.p.product_group_id) }] : []);
+		// Each group's icon is guessed from its name, as on Android
+		const groupTiles = [{ id: 'all', name: 'All groups', ic: icon('archive'), rows: forGroups }]
+			.concat(groups.map((g) => ({ id: String(g.id), name: g.name, ic: groupIcon(g.name), rows: forGroups.filter((r) => r.p.product_group_id == g.id) })))
+			.concat(ungrouped || S.ui.group === UNGROUPED ? [{ id: UNGROUPED, name: 'Ungrouped', ic: groupIcon(''), rows: forGroups.filter((r) => !r.p.product_group_id) }] : []);
 		const tile = (t) =>
 		{
 			const low = t.rows.filter((r) => r.low).length;
-			const on = t.act === 'group' ? String(S.ui.group) === t.id : S.ui.loc === t.id;
-			return `<button class="loc-tile ${t.act === 'group' ? 'group-tile' : ''} ${on ? 'active' : ''}" data-act="${t.act || 'loc'}" data-id="${t.id}">
+			return `<button class="loc-tile group-tile ${String(S.ui.group) === t.id ? 'active' : ''}" data-act="group" data-id="${t.id}">
 				<div class="name">${t.ic}<span>${esc(t.name)}</span></div>
 				<div class="num">${t.rows.length}${low ? `<span class="low">${low} low</span>` : ''}</div>
 			</button>`;
 		};
+		const locChip = (id, ic, name, n) => `<button class="chip ${S.ui.loc === id ? 'on' : ''}" data-act="loc" data-id="${id}">${ic}${esc(name)} (${n})</button>`;
 		const lowCount = all.filter((r) => r.low).length;
 		const dueCount = all.filter((r) => r.amount > 0 && r.due && r.due.level !== 'ok').length;
 		const sort = SORTS.find((x) => x.id === prefs.sort) || SORTS[0];
 
 		dyn.innerHTML = `
-			<div class="scroller">${tiles.map(tile).join('')}</div>
+			<div class="scroller">${groupTiles.map(tile).join('')}</div>
 			<div class="scroller">
 				<button class="chip" data-act="toggle-all">${icon(S.ui.showAll ? 'box' : 'checkCircle')}${S.ui.showAll ? 'All items' : 'In stock'} ${icon('swap')}</button>
 				<button class="chip ${S.ui.onlyDue ? 'on' : ''}" data-act="only-due">${icon('clock')}Due soon (${dueCount})</button>
 				<button class="chip ${S.ui.onlyLow ? 'on' : ''}" data-act="only-low">${icon('alert')}Low stock (${lowCount})</button>
 				<button class="chip" data-act="stock-sort">${icon('sort')}${esc(sort.label)}</button>
-			</div>
-			${groups.length || ungrouped ? `<div class="scroller">${groupTiles.map(tile).join('')}</div>` : ''}`;
+				${locs.length ? locChip('all', '', 'All locations', forLocs.length) : ''}
+				${locs.map((l) => locChip(String(l.id), locIcon(l), l.name, forLocs.filter((r) => rowLocs(r).includes(String(l.id))).length)).join('')}
+			</div>`;
 		dyn.querySelectorAll('.scroller').forEach((s, i) => { s.scrollLeft = keepScroll[i] || 0; });
 
 		const rows = sortRows(scoped(matching));

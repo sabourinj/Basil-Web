@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.4
+
+- Stock's product groups and locations swap places, as on Android: the groups are the big cards at the top,
+  and the locations are chips after the filters, each with its count ("Fridge (11)").
+
 ## 0.4.3
 
 - Stock's product groups are cards like the locations, with how many products each has and how many are low,
