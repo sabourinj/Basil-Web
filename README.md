@@ -31,7 +31,7 @@ unmodified Grocy server, and installs as a Home Assistant add-on next to the Gro
 * **Stock audit:** swipe through what Grocy thinks is on the shelves, *still here* or *gone*, then remove what's
   gone in one go.
 * **Plan:** a few days at a time (3 by default; 1, 5 or 7 in Settings) of Grocy's meal plan with sections and times, **Done** marks, instructions,
-  pictures, and a menu to move or delete a meal. Leftovers to eat and yesterday's unfinished meals show up
+  pictures, drag and drop to another day or meal, and a menu to move or delete a meal. Leftovers to eat and yesterday's unfinished meals show up
   on top. **What can I make?** lists Grocy recipes you can cook from stock; with Gemini it suggests meals from
   what's expiring, with pictures, and plans them.
 * **Shop:** the shopping list grouped by product group: tick off, remove (with undo), **Add item** (a product,

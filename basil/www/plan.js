@@ -112,7 +112,7 @@
 		return { title: note, note: true, th: pic ? `<div class="thumb sm">${imgTag(path)}</div>` : `<div class="thumb sm">${icon('note')}</div>`, path, instructions: ufv(m, 'instructions'), ai: flagged(m, 'ai_generated') };
 	}
 
-	function mealCard(m, faded)
+	function mealCard(m, faded, from)
 	{
 		const info = entryInfo(m);
 		if (!info) return '';
@@ -121,7 +121,7 @@
 		else if (info.fulfil) chip = info.fulfil.missing_products_count > 0 ? `<span class="tag amber">Missing ${info.fulfil.missing_products_count}</span>` : '<span class="tag green">In stock</span>';
 		const open = S.ui.openMeal === m.id;
 		return `
-			<div class="card meal ${m.done == 1 ? 'done' : ''} ${faded ? 'faded' : ''}" ${info.instructions ? `data-act="meal-expand" data-id="${m.id}"` : ''}>
+			<div class="card meal ${m.done == 1 ? 'done' : ''} ${faded ? 'faded' : ''} ${drag && drag.id == m.id ? 'lifted' : ''}" data-meal="${m.id}" data-from="${from || ''}" ${info.instructions ? `data-act="meal-expand" data-id="${m.id}"` : ''}>
 				${info.path ? `<span data-act="photo" data-path="${esc(info.path)}">${info.th}</span>` : info.th}
 				<div class="body">
 					<div class="title ${info.note ? 'note' : ''}">${esc(info.title)}</div>
@@ -133,6 +133,156 @@
 				<button class="icon-btn" data-act="meal-menu" data-id="${m.id}" title="More">${icon('dots')}</button>
 			</div>`;
 	}
+
+	// ---------------------------------------------------------------- dragging a meal
+
+	// As on Android: hold a meal (or drag it with the mouse) and drop it on another meal still
+	// to come. While it's held, the empty upcoming meals show as places to drop it.
+	let drag = null; // the meal being dragged
+	let press = null; // a finger held on a meal, not yet long enough to pick it up
+	let swipeBlocked = false; // a drag isn't a swipe to the next days
+
+	// A meal still to come: a later day, or today's whose time hasn't passed
+	const upcoming = (day, sec) => daysUntil(day) >= 0 && !(sec && sectionPassed(day, sec));
+	const unsortedId = () => (S.data.sections.some((x) => x.id == -1) ? -1 : null);
+
+	const dropZone = (day, sec, label) => `
+		<div class="period drop-zone" data-drop="${day}|${sec ? sec.id : ''}">
+			${label ? `<div class="section-time">${label}</div>` : ''}
+			<div class="drop-box"><span class="idle">Nothing planned</span><span class="arm">Drop here</span></div>
+		</div>`;
+
+	// Where a meal would land, e.g. "Tomorrow · Dinner"
+	function periodLabel(key)
+	{
+		const [day, sec] = key.split('|');
+		const d = daysUntil(day);
+		const dayText = d === 0 ? 'Today' : d === 1 ? 'Tomorrow' : fmtDay(parseDay(day), { weekday: 'short', month: 'short', day: 'numeric' });
+		const name = sec && sectionOf(sec) ? (sectionOf(sec).name || '').trim() : '';
+		return name ? `${dayText} · ${name}` : dayText;
+	}
+
+	async function moveMeal(id, day, section, where)
+	{
+		const m = S.data.mealplan.find((x) => x.id == id);
+		const info = m && entryInfo(m);
+		if (!info) return;
+		const body = { day };
+		if (section !== undefined) body.section_id = section;
+		// Show it moved straight away; Grocy's answer follows
+		Object.assign(m, body);
+		renderView();
+		try
+		{
+			await put(`/objects/meal_plan/${id}`, body);
+			toast(`Moved ${info.title} to ${where || fmtDay(parseDay(day), { weekday: 'short', month: 'short', day: 'numeric' })}`);
+		}
+		catch (e) { toast(`${info.title}: ${e.message}`, { error: true }); }
+		await loadPlan().catch(() => {});
+		renderView();
+	}
+
+	function startDrag(x, y)
+	{
+		const p = press;
+		press = null;
+		clearTimeout(p.timer);
+		const m = S.data.mealplan.find((x2) => x2.id == p.id);
+		const info = m && entryInfo(m);
+		if (!info || S.route !== 'plan') return;
+		const rect = p.card.getBoundingClientRect();
+		drag = { id: p.id, from: p.from, pointerId: p.pointerId, card: p.card, grabX: p.x - rect.left, grabY: p.y - rect.top, x, y, target: null, title: info.title };
+		swipeBlocked = true;
+		B.buzz(30);
+		document.body.classList.add('dragging-meal');
+		renderView();
+		// Keep the card the finger is on in the page: a touch's events go to where it started
+		const fresh = $(`#week-grid .meal[data-meal="${p.id}"]`);
+		if (fresh && fresh !== p.card) { p.card.className = fresh.className; fresh.replaceWith(p.card); }
+		const ghost = document.createElement('div');
+		ghost.className = 'card meal drag-ghost';
+		ghost.style.width = rect.width + 'px';
+		ghost.innerHTML = `${info.th}<div class="body"><div class="title">${esc(info.title)}</div><div class="where muted"></div></div>`;
+		document.body.append(ghost);
+		drag.ghost = ghost;
+		moveDrag(x, y);
+		drag.raf = requestAnimationFrame(autoScroll);
+	}
+
+	function moveDrag(x, y)
+	{
+		if (!drag) return;
+		Object.assign(drag, { x, y });
+		drag.ghost.style.transform = `translate(${x - drag.grabX}px, ${y - drag.grabY}px)`;
+		const under = document.elementFromPoint(x, y);
+		const zone = under && under.closest('#week-grid [data-drop]');
+		const key = zone ? zone.dataset.drop : null;
+		if (key === drag.target) return;
+		drag.target = key;
+		document.querySelectorAll('#week-grid .drop-hot').forEach((el) => el.classList.remove('drop-hot'));
+		if (zone) { zone.classList.add('drop-hot'); B.buzz(8); }
+		drag.ghost.querySelector('.where').textContent = !key ? 'Drop on an upcoming meal' : key === drag.from ? 'Where it is now' : 'Move to ' + periodLabel(key);
+		drag.ghost.classList.toggle('armed', !!key && key !== drag.from);
+	}
+
+	// Held near the top or bottom of the window, the page scrolls to reach the meals beyond
+	function autoScroll()
+	{
+		if (!drag) return;
+		const h = window.innerHeight, edge = 88, max = 14;
+		const step = drag.y < edge ? -max * (1 - drag.y / edge) : drag.y > h - edge ? max * ((drag.y - (h - edge)) / edge) : 0;
+		if (step) { window.scrollBy(0, step); moveDrag(drag.x, drag.y); }
+		drag.raf = requestAnimationFrame(autoScroll);
+	}
+
+	function endDrag(dropIt)
+	{
+		const d = drag;
+		drag = null;
+		cancelAnimationFrame(d.raf);
+		d.ghost.remove();
+		document.body.classList.remove('dragging-meal');
+		// The click that ends a mouse drag isn't a tap on whatever is under it
+		const eat = (e) => { e.stopPropagation(); e.preventDefault(); };
+		window.addEventListener('click', eat, true);
+		setTimeout(() => window.removeEventListener('click', eat, true), 80);
+		if (!dropIt || !d.target || d.target === d.from) { renderView(); return; }
+		const [day, sec] = d.target.split('|');
+		moveMeal(d.id, day, sec ? parseInt(sec, 10) : unsortedId(), periodLabel(d.target));
+	}
+
+	function cancelPress()
+	{
+		if (press) clearTimeout(press.timer);
+		press = null;
+	}
+
+	document.addEventListener('pointerdown', (e) =>
+	{
+		if (drag || S.route !== 'plan' || (e.pointerType === 'mouse' && e.button !== 0)) return;
+		const card = e.target.closest('#week-grid .meal[data-meal]');
+		if (!card || e.target.closest('button, a, [data-act="photo"], .instructions')) return;
+		cancelPress();
+		press = { id: card.dataset.meal, from: card.dataset.from, card, pointerId: e.pointerId, x: e.clientX, y: e.clientY, touch: e.pointerType !== 'mouse' };
+		// A finger has to hold still a moment, so a swipe still scrolls; a mouse just drags
+		if (press.touch) press.timer = setTimeout(() => press && startDrag(press.x, press.y), 420);
+	});
+	document.addEventListener('pointermove', (e) =>
+	{
+		if (drag) { if (e.pointerId === drag.pointerId) moveDrag(e.clientX, e.clientY); return; }
+		if (!press || e.pointerId !== press.pointerId) return;
+		const far = Math.hypot(e.clientX - press.x, e.clientY - press.y);
+		if (press.touch) { if (far > 10) cancelPress(); }
+		else if (far > 6) startDrag(e.clientX, e.clientY);
+	});
+	document.addEventListener('pointerup', (e) => { if (drag && e.pointerId === drag.pointerId) endDrag(true); else cancelPress(); });
+	document.addEventListener('pointercancel', (e) => { if (drag && e.pointerId === drag.pointerId) endDrag(false); else cancelPress(); });
+	// While a meal is held the finger moves it, not the page
+	document.addEventListener('touchmove', (e) => { if (drag) e.preventDefault(); }, { passive: false });
+	document.addEventListener('contextmenu', (e) => { if (drag || (press && press.touch)) e.preventDefault(); });
+	document.addEventListener('dragstart', (e) => { if (e.target.closest && e.target.closest('#week-grid .meal')) e.preventDefault(); });
+	document.addEventListener('keydown', (e) => { if (drag && e.key === 'Escape') endDrag(false); });
+	B.on('leave', () => { cancelPress(); if (drag) endDrag(false); });
 
 	// ---------------------------------------------------------------- Plan view
 
@@ -149,7 +299,7 @@
 			: s.getMonth() === end.getMonth() ? `${fmtDay(s)} – ${end.getDate()}` : `${fmtDay(s)} – ${fmtDay(end)}`;
 
 		// Leftovers still good, and the next open meals to put them and ideas in
-		const slots = off === 0 ? openMeals(2) : [];
+		const slots = off === 0 && !drag ? openMeals(2) : [];
 		const planned = new Set(S.data.mealplan.map((m) => (entryInfo(m) || {}).title).filter(Boolean).map((t) => t.toLowerCase()));
 		const leftovers = slots.length ? leftoversFor(slots[0].day).filter((x) => !planned.has(x.p.name.toLowerCase())) : [];
 		const place = new Map();
@@ -174,20 +324,27 @@
 			const d = parseDay(day);
 			const name = diff === 0 ? 'Today' : diff === 1 ? 'Tomorrow' : diff === -1 ? 'Yesterday' : d.toLocaleDateString(C.locale, { weekday: 'long' });
 			const sub = diff >= -1 && diff <= 1 ? d.toLocaleDateString(C.locale, { weekday: 'short', month: 'short', day: 'numeric' }) : fmtDay(d);
+			// Each meal of the day is a period a dragged meal can be dropped on, if it's still to come
 			let body = '';
+			const drop = (sec) => (upcoming(day, sec) ? `data-drop="${day}|${sec ? sec.id : ''}"` : '');
+			const label = (sec) => esc([sec.name, sec.time_info].filter((x) => (x || '').trim()).join(' · '));
 			const loose = es.filter((m) => inSection(m, null)).sort((a, b) => a.id - b.id);
-			body += loose.map((m) => mealCard(m, diff < 0)).join('');
-			for (const sec of named())
+			const sections = named();
+			if (loose.length || place.has(day + '|')) body += `<div class="period" ${drop(null)}>${loose.map((m) => mealCard(m, diff < 0, day + '|')).join('')}${place.get(day + '|') || ''}</div>`;
+			else if (drag && !sections.length && upcoming(day, null)) body += dropZone(day, null, '');
+			for (const sec of sections)
 			{
 				const k = day + '|' + sec.id;
 				const mine = es.filter((m) => m.section_id == sec.id).sort((a, b) => a.id - b.id);
-				if (!mine.length && !place.has(k)) continue;
+				if (!mine.length && !place.has(k))
+				{
+					// While a meal is dragged, the empty meals still to come open up to take it
+					if (drag && upcoming(day, sec)) body += dropZone(day, sec, label(sec));
+					continue;
+				}
 				const faded = sectionPassed(day, sec);
-				body += `<div class="section-time ${faded ? 'faded' : ''}">${esc([sec.name, sec.time_info].filter((x) => (x || '').trim()).join(' · '))}</div>`;
-				body += mine.map((m) => mealCard(m, faded)).join('');
-				if (place.has(k)) body += place.get(k);
+				body += `<div class="period" ${drop(sec)}><div class="section-time ${faded ? 'faded' : ''}">${label(sec)}</div>${mine.map((m) => mealCard(m, faded, k)).join('')}${place.get(k) || ''}</div>`;
 			}
-			if (place.has(day + '|')) body += place.get(day + '|');
 			return `
 				<div class="daycol ${diff === 0 ? 'today' : ''} ${diff < 0 ? 'faded' : ''}">
 					<div class="day ${body ? '' : 'empty-day'} ${diff === 0 ? 'today' : ''}"><b>${esc(name)}</b><span>${esc(sub)}${body ? '' : ' · Nothing planned'}</span></div>
@@ -218,10 +375,10 @@
 	{
 		if (!el) return;
 		let x0 = null, y0 = 0;
-		el.addEventListener('touchstart', (e) => { if (e.touches.length === 1 && !$('.sheet.open')) { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; } }, { passive: true });
+		el.addEventListener('touchstart', (e) => { swipeBlocked = false; if (e.touches.length === 1 && !$('.sheet.open')) { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; } }, { passive: true });
 		el.addEventListener('touchend', (e) =>
 		{
-			if (x0 == null) return;
+			if (x0 == null || swipeBlocked || drag) { x0 = null; return; }
 			const dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0;
 			x0 = null;
 			if (Math.abs(dx) > el.offsetWidth * 0.2 && Math.abs(dx) > Math.abs(dy) * 1.5) changeWeek(dx < 0 ? 1 : -1);
@@ -330,17 +487,7 @@
 		if (r === 'move')
 		{
 			const to = await slotPicker({ title: `Move ${info.title}`, day: m.day.slice(0, 10), section: m.section_id, needChange: true });
-			if (!to) return;
-			const body = { day: to.day };
-			if (to.section) body.section_id = parseInt(to.section, 10);
-			try
-			{
-				await put(`/objects/meal_plan/${id}`, body);
-				toast(`Moved ${info.title} to ${fmtDay(parseDay(to.day), { weekday: 'short', month: 'short', day: 'numeric' })}`);
-			}
-			catch (e) { toast(`${info.title}: ${e.message}`, { error: true }); }
-			await loadPlan().catch(() => {});
-			renderView();
+			if (to) await moveMeal(id, to.day, to.section ? parseInt(to.section, 10) : undefined);
 		}
 		if (r === 'delete')
 		{

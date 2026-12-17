@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.5
+
+- Plan: drag a meal to another day or meal, as on Android. Hold it with a finger (or drag it with the mouse), and
+  the empty meals still to come open up as places to drop it; the card under your finger says where it will land,
+  and the page scrolls when you hold near the top or bottom.
+
 ## 0.4.4
 
 - Stock's product groups and locations swap places, as on Android: the groups are the big cards at the top,

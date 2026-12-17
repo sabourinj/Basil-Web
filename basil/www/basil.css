@@ -3066,6 +3066,95 @@ body.auditing .tabbar {
 	opacity: .55;
 }
 
+/* Dragging a meal to another day or meal, as on Android */
+.period {
+	display: grid;
+	gap: 12px;
+}
+
+#week-grid .meal[data-meal] {
+	-webkit-user-select: none;
+	user-select: none;
+	-webkit-touch-callout: none;
+}
+
+body:not(.dragging-meal) #week-grid .meal[data-meal] {
+	cursor: grab;
+}
+
+body.dragging-meal,
+body.dragging-meal * {
+	cursor: grabbing !important;
+	-webkit-user-select: none;
+	user-select: none;
+}
+
+.meal.lifted {
+	opacity: .3;
+}
+
+.period.drop-hot .section-time {
+	font-weight: 700;
+}
+
+.period.drop-hot > .meal:not(.lifted) {
+	border-color: var(--accent);
+	box-shadow: 0 0 0 1px var(--accent);
+}
+
+.drop-box {
+	display: grid;
+	place-items: center;
+	height: 52px;
+	border: 1px dashed var(--border-strong);
+	border-radius: var(--radius-lg);
+	color: var(--text-3);
+	font-weight: 600;
+	font-size: 14px;
+}
+
+.drop-box .arm,
+.drop-hot .drop-box .idle {
+	display: none;
+}
+
+.drop-hot .drop-box .arm {
+	display: inline;
+}
+
+.drop-hot .drop-box {
+	border: 2px solid var(--accent);
+	background: color-mix(in srgb, var(--accent) 16%, transparent);
+	color: var(--accent);
+}
+
+.drag-ghost {
+	position: fixed;
+	left: 0;
+	top: 0;
+	z-index: 1000;
+	pointer-events: none;
+	/* Solid, so it reads clearly over the meals it passes */
+	background: linear-gradient(var(--surface-2), var(--surface-2)) var(--bg);
+	border: 2px solid var(--accent);
+	box-shadow: 0 12px 32px rgba(0, 0, 0, .28);
+	will-change: transform;
+}
+
+.drag-ghost .title {
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.drag-ghost .body {
+	min-width: 0;
+}
+
+.drag-ghost.armed .where {
+	color: var(--accent);
+}
+
 .meal .body {
 	flex: 1;
 	min-width: 0;
