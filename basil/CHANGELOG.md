@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.6
+
+- The salad that tosses while Gemini thinks up meal ideas is drawn in the theme's colours, so it no longer vanishes
+  into the white sheet in the light theme.
+
 ## 0.4.5
 
 - Plan: drag a meal to another day or meal, as on Android. Hold it with a finger (or drag it with the mouse), and

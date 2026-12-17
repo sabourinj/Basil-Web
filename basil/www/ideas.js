@@ -307,7 +307,20 @@
 	{
 		if (!canvas) return;
 		const ctx = canvas.getContext('2d');
-		const W = canvas.width, H = canvas.height, cut = getComputedStyle(document.documentElement).getPropertyValue('--sheet').trim() || '#6A4560';
+		const W = canvas.width, H = canvas.height;
+		// Drawn in the theme's text colour, with the cuts in the sheet's own colour: white on the dark
+		// sheet as on Android, plum on the light one (white there vanished into the sheet)
+		let ink = '#fff', cut = '#6A4560';
+		const colours = () =>
+		{
+			const css = getComputedStyle(document.documentElement);
+			ink = css.getPropertyValue('--text').trim() || '#fff';
+			const sheet = canvas.closest('.sheet') || document.body;
+			const bg = getComputedStyle(sheet).backgroundColor;
+			cut = bg && !/rgba\(.*,\s*0\)|transparent/.test(bg) ? bg : css.getPropertyValue('--bg').trim() || cut;
+		};
+		colours();
+		let checked = 0;
 		const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
 		const PIECES = [
 			['leaf', -0.16, -0.24, 0.50, -260, 0.03, 1.15], ['tomato', 0.04, 0.20, 0.56, 300, 0.05, 0.95], ['cucumber', -0.06, -0.12, 0.40, 200, 0.09, 0.90],
@@ -317,7 +330,7 @@
 		const u = H * 0.06;
 		const glyph = (kind, s) =>
 		{
-			ctx.fillStyle = '#fff';
+			ctx.fillStyle = ink;
 			ctx.strokeStyle = cut;
 			ctx.lineWidth = u * 0.12 * s;
 			ctx.beginPath();
@@ -344,7 +357,7 @@
 					const a = i / (kind === 'tomato' ? 3 : 6) * Math.PI * 2;
 					ctx.beginPath(); ctx.fillStyle = cut;
 					ctx.arc(Math.cos(a) * u * 0.38 * s, Math.sin(a) * u * 0.38 * s, u * 0.1 * s, 0, Math.PI * 2);
-					ctx.fill(); ctx.fillStyle = '#fff';
+					ctx.fill(); ctx.fillStyle = ink;
 				}
 			}
 			else if (kind === 'crouton')
@@ -364,6 +377,8 @@
 		const frame = (now) =>
 		{
 			if (!canvas.isConnected) return;
+			// A theme change while it's open: follow it within half a second
+			if (now - checked > 500) { colours(); checked = now; }
 			const t = still ? 0.5 : (now % 1800) / 1800;
 			ctx.clearRect(0, 0, W, H);
 			const rim = H * 0.62, half = W * 0.36, depth = H * 0.30;
@@ -386,20 +401,20 @@
 			ctx.translate(W / 2, rim - lift);
 			ctx.rotate(tilt * Math.PI / 180);
 			for (const [x, a] of [[-0.5, -25], [-0.1, 15], [0.35, -10], [0.65, 30]]) { ctx.save(); ctx.translate(x * half, -u * 0.4); ctx.rotate(a * Math.PI / 180); glyph('leaf', 1); ctx.restore(); }
-			ctx.fillStyle = '#fff';
+			ctx.fillStyle = ink;
 			ctx.beginPath();
 			ctx.moveTo(-half, 0);
 			ctx.bezierCurveTo(-half, depth * 1.33, half, depth * 1.33, half, 0);
 			ctx.closePath();
 			ctx.fill();
 			ctx.lineCap = 'round';
-			ctx.strokeStyle = '#fff';
+			ctx.strokeStyle = ink;
 			ctx.lineWidth = H * 0.03;
 			ctx.beginPath(); ctx.moveTo(-half * 1.05, 0); ctx.lineTo(half * 1.05, 0); ctx.stroke();
 			ctx.strokeStyle = cut;
 			ctx.lineWidth = H * 0.012;
 			ctx.beginPath(); ctx.moveTo(-half * 0.93, H * 0.055); ctx.quadraticCurveTo(0, H * 0.09, half * 0.93, H * 0.055); ctx.stroke();
-			ctx.fillStyle = '#fff';
+			ctx.fillStyle = ink;
 			ctx.beginPath(); ctx.ellipse(0, depth + H * 0.02, half * 0.3, H * 0.025, 0, 0, Math.PI * 2); ctx.fill();
 			ctx.restore();
 			if (!still) requestAnimationFrame(frame);
