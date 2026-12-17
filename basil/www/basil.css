@@ -136,6 +136,11 @@ svg.i {
 	stroke-linejoin: round;
 }
 
+/* Elements with their own display (grids, flex rows, buttons) still hide when asked */
+[hidden] {
+	display: none !important;
+}
+
 .sr-only {
 	position: absolute;
 	width: 1px;
@@ -3351,9 +3356,9 @@ button.set-row:hover {
 	background: var(--surface-2);
 }
 
-.arrows i[hidden] {
-	display: grid;
+.arrows i.off {
 	visibility: hidden;
+	pointer-events: none;
 }
 
 .set-sub {

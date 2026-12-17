@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.1
+
+- Fixed an empty bar under the stock search (the hidden suggestions box still showed), and the
+  shopping list's add-item clear button showing when there was nothing to clear.
+
 ## 0.4.0
 
 Basil Web now does what Basil for Android does.

@@ -64,7 +64,7 @@
 		out.plan = `
 			<div class="section-label">Meal planner</div>
 			${secs.map((s, i) => row({ act: 'set-section', id: s.id, icon: 'utensils', label: s.name || '(no name)', sub: s.time_info || '',
-				arrows: `<span class="arrows"><i data-act="set-section-move" data-id="${s.id}" data-n="-1" ${i ? '' : 'hidden'}>${icon('chevU')}</i><i data-act="set-section-move" data-id="${s.id}" data-n="1" ${i < secs.length - 1 ? '' : 'hidden'}>${icon('chevD')}</i></span>` })).join('')}
+				arrows: `<span class="arrows"><i data-act="set-section-move" data-id="${s.id}" data-n="-1" class="${i ? '' : 'off'}">${icon('chevU')}</i><i data-act="set-section-move" data-id="${s.id}" data-n="1" class="${i < secs.length - 1 ? '' : 'off'}">${icon('chevD')}</i></span>` })).join('')}
 			${row({ act: 'set-section', id: '', icon: 'plus', label: 'Add meal' })}`;
 		out.ai = `
 			<div class="section-label">Intelligence</div>
