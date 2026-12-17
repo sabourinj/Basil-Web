@@ -23,8 +23,8 @@ unmodified Grocy server, and installs as a Home Assistant add-on next to the Gro
   * **Transfer mode** moves everything scanned to one location. **Leftovers** makes a short-lived product
     with a label, and deletes it once it's eaten. **Produce** picks fruit and vegetables by name or PLU code.
   * Sounds, vibration, and a **Scan only** mode for a dedicated scanning device.
-* **Stock:** search with suggestions (locations, groups, products), location tiles, filters (in stock / all,
-  due soon, low stock, product group), four sorts, and cards with tags and a lifespan bar. Tap a product for
+* **Stock:** search with suggestions (locations, groups, products), product group cards, filters (in stock / all,
+  due soon, low stock, location), four sorts, and cards with tags and a lifespan bar. Tap a product for
   its sheet: **Print**, **Open** (choosing which), **Shop**, **Code**, **Spoiled**, batches you can redate or
   move, − / + per location, and **Edit product** (name, location, group, low-stock alert, due dates, freezing,
   notes, photo, delete).
