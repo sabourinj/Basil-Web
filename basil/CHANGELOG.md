@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.11
+
+- Shop's settings no longer show Stock's. Shop has its own section, as on Android: **Due soon** sets how many days
+  ahead Shop, Stock and meal ideas count as due soon. It's Grocy's own setting, so Grocy follows it too.
+
 ## 0.4.10
 
 - Sideways rows (Stock's groups and filter chips, batches, and the like) now scroll with a mouse: drag them, or

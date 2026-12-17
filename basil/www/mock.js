@@ -338,6 +338,8 @@
 
 	// ------------------------------------------------------------ router
 
+	const userSettings = {};
+
 	function route(method, url, body)
 	{
 		const [path, qs] = url.split('?');
@@ -347,7 +349,7 @@
 		{
 			if (path === '/system/info') return { grocy_version: { Version: '4.5.0 (demo)', ReleaseDate: '2025-01-01' } };
 			if (path === '/system/config') return { CURRENCY: 'USD' };
-			if (path === '/user/settings') return {};
+			if (path === '/user/settings') return userSettings;
 			if (path === '/user') return [{ id: 1, username: 'demo', display_name: 'Demo' }];
 			if (path === '/stock') return currentStock();
 			if (path === '/stock/volatile') return { missing_products: missing(), due_products: [], overdue_products: [], expired_products: [] };
@@ -433,6 +435,7 @@
 		if (method === 'PUT')
 		{
 			if (path.startsWith('/files/')) return null;
+			if ((m = path.match(/^\/user\/settings\/(\w+)$/))) { userSettings[m[1]] = body.value; return null; }
 			if ((m = path.match(/^\/userfields\/(\w+)\/(\d+)$/)))
 			{
 				const k = m[1] + ':' + m[2];

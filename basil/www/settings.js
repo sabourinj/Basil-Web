@@ -13,7 +13,7 @@
 	];
 	const SORTS = { smart: 'Needs attention', due: 'Due date', purchased: 'Purchase date', name: 'Name' };
 	const STRATEGIES = { ai_estimate: 'AI Estimate', user_entry: 'User Entry', not_required: 'Not Required' };
-	const FIRST = { scan: 'scanning', stock: 'stock', shop: 'stock', plan: 'plan', more: 'scanning' };
+	const FIRST = { scan: 'scanning', stock: 'stock', shop: 'shop', plan: 'plan', more: 'scanning' };
 
 	// ---------------------------------------------------------------- the sheet
 
@@ -60,6 +60,9 @@
 			<div class="set-sub">Product groups in Grocy</div>
 			${S.data.groups.map((g) => row({ act: 'set-group', id: g.id, icon: 'group', label: g.name, sub: 'Due dates: ' + (STRATEGIES[ufv(g, 'expiration_strategy') || 'ai_estimate'] || ufv(g, 'expiration_strategy')) })).join('')}
 			${row({ act: 'set-group', id: '', icon: 'plus', label: 'Add product group' })}`;
+		out.shop = `
+			<div class="section-label">Shop</div>
+			${row({ act: 'set-due-soon', icon: 'timer', label: 'Due soon', value: `${C.dueSoonDays} day${C.dueSoonDays == 1 ? '' : 's'}`, sub: 'What Shop, Stock and meal ideas count as due soon. Shared with Grocy.' })}`;
 		const secs = S.data.sections.filter((s) => s.id != -1);
 		out.plan = `
 			<div class="section-label">Meal planner</div>
@@ -89,7 +92,7 @@
 		const keep = sheet.scrollTop;
 		const all = sections();
 		const first = FIRST[S.route] || 'scanning';
-		const order = ['scanning', 'stock', 'plan', 'ai', 'grocy'];
+		const order = ['scanning', 'stock', 'shop', 'plan', 'ai', 'grocy'];
 		const shown = S.ui.settingsAll ? [first].concat(order.filter((k) => k !== first)) : [first];
 		sheet.innerHTML = `<div class="grab"></div><h2>Settings</h2>${shown.map((k) => all[k]).join('')}
 			${S.ui.settingsAll ? '' : `<button class="btn block" data-act="set-all" style="margin-top:16px">Show all settings</button>`}`;
@@ -322,6 +325,18 @@
 		{
 			const v = await pickDialog({ title: 'Sort order', items: Object.entries(SORTS).map(([k, l]) => ({ value: k, label: l, right: k === prefs.sort ? '✓' : '' })) });
 			if (v) { setPref('sort', v); draw(); renderView(); }
+		},
+		'set-due-soon': async () =>
+		{
+			const opts = [...new Set([1, 2, 3, 5, 7, 10, 14, 30, C.dueSoonDays])].sort((a, b) => a - b);
+			const v = await pickDialog({ title: 'Due soon', items: opts.map((n) => ({ value: String(n), label: n === 1 ? 'Within 1 day' : `Within ${n} days`, right: n == C.dueSoonDays ? '✓' : '' })) });
+			if (!v) return;
+			try { await put('/user/settings/stock_due_soon_days', { value: v }); }
+			catch (e) { toast('Couldn’t save it in Grocy'); return; }
+			C.userSettings.stock_due_soon_days = v;
+			C.dueSoonDays = parseInt(v, 10);
+			draw();
+			renderView();
 		},
 		'set-plan-days': async () =>
 		{
