@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.10
+
+- Sideways rows (Stock's groups and filter chips, batches, and the like) now scroll with a mouse: drag them, or
+  click the arrow that shows at an edge when there is more off screen. Phones swipe as before.
+- Scan drops the **Open** mode, to match Android. Purchase and Consume remain, and a purchase result still offers
+  **Open**.
+
 ## 0.4.9
 
 - The side menu (wider screens) no longer has **More**, which only repeated what the menu already lists. Phones

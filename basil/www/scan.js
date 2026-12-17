@@ -17,8 +17,7 @@
 
 	const MODES = [
 		{ id: 'purchase', label: 'Purchase', icon: 'cart', verb: 'Added' },
-		{ id: 'consume', label: 'Consume', icon: 'dining', verb: 'Used' },
-		{ id: 'open', label: 'Open', icon: 'open', verb: 'Opened' }
+		{ id: 'consume', label: 'Consume', icon: 'dining', verb: 'Used' }
 	];
 	const modes = () => (prefs.scanOnly ? MODES.concat([{ id: 'stock', label: 'Stock', icon: 'stock', verb: '' }]) : MODES);
 	const mode = () => modes().find((m) => m.id === S.ui.scanMode) || MODES[0];
@@ -202,7 +201,7 @@
 			acts.push(`<button class="pill ${r.opened ? 'done' : ''}" data-act="r-open" ${r.opened ? 'disabled' : ''}>${icon(r.opened ? 'check' : 'open', 'tiny')}Open</button>`);
 			if (r.code && !/^grcy:/i.test(r.code)) acts.push(`<button class="pill" data-act="r-link">${icon('addLink', 'tiny')}Link</button>`);
 		}
-		if ((r.mode === 'consume' || r.mode === 'open') && !r.undone && !r.leftover && !r.transfer)
+		if (r.mode === 'consume' && !r.undone && !r.leftover && !r.transfer)
 		{
 			acts.push(`<button class="pill ${r.shopped ? 'done' : ''}" data-act="r-shop" ${r.shopped ? 'disabled' : ''}>${icon(r.shopped ? 'check' : 'cart', 'tiny')}Shop</button>`);
 			acts.push(`<button class="pill ${r.blocked ? 'done' : ''}" data-act="r-block" ${r.blocked ? 'disabled' : ''}>${icon('ban', 'tiny')}Block</button>`);
@@ -517,7 +516,7 @@
 	{
 		const p = r.p;
 		const dl = deviceLoc();
-		loading(r.mode === 'open' ? 'Opening…' : 'Consuming stock…', r.code);
+		loading('Consuming stock…', r.code);
 		const [uf] = await Promise.all([get(`/userfields/products/${p.id}`).catch(() => ({}))]);
 		r.leftover = truthy((uf || {}).leftover);
 		const body = { amount: r.amount };
@@ -541,7 +540,7 @@
 		}
 		catch (e)
 		{
-			if (e.status === 400) return fail(r.mode === 'open' ? 'Nothing sealed to open.' : 'No stock found to consume!', r.code);
+			if (e.status === 400) return fail('No stock found to consume!', r.code);
 			return fail(e.status ? `HTTP ${e.status}: Action failed` : 'Connection Error: Action failed', r.code, { server: isServerError(e) });
 		}
 		await afterBooking(r);

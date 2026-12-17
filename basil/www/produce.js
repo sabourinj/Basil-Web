@@ -131,7 +131,7 @@
 	function drawPick(sheet)
 	{
 		const st = sheet._produce;
-		const consume = st.mode === 'consume' || st.mode === 'open' || st.mode === 'stock';
+		const consume = st.mode === 'consume' || st.mode === 'stock';
 		sheet.innerHTML = `
 			<div class="grab"></div>
 			<h2>Produce</h2>
@@ -159,7 +159,7 @@
 		const st = sheet._produce;
 		const box = $('#pr-list', sheet);
 		const have = inGrocy();
-		const consume = st.mode === 'consume' || st.mode === 'open' || st.mode === 'stock';
+		const consume = st.mode === 'consume' || st.mode === 'stock';
 		const hits = search(st.q, st.cat);
 		const organicQ = /^9\d{4}$/.test(st.q.trim());
 		const parts = [];
@@ -197,7 +197,7 @@
 		const h = inGrocy().get(code);
 		const max = st.mode === 'consume' ? Math.max(1, Math.floor(h ? h.amount : 1)) : 99;
 		st.count = Math.min(st.count, max);
-		const counted = ['purchase', 'consume', 'open', 'list'].includes(st.mode);
+		const counted = ['purchase', 'consume', 'list'].includes(st.mode);
 		const label = { purchase: `Buy ${st.count}`, consume: `Use ${st.count}`, open: `Open ${st.count}`, stock: 'Show stock', transfer: 'Move it', list: `Add ${st.count} to list` }[st.mode];
 		sheet.innerHTML = `
 			<div class="grab"></div>

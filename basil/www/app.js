@@ -74,7 +74,7 @@
 	const flag = (name) => C.featureFlags['GROCY_FEATURE_FLAG_' + name] !== false;
 	C.dueSoonDays = parseInt(C.userSettings.stock_due_soon_days || 5, 10);
 	const NEVER = '2999-12-31';
-	const VERSION = '0.4.9';
+	const VERSION = '0.4.10';
 
 	// ---------------------------------------------------------------- this device's settings
 	// Kept in this browser, like the Android app keeps them on the device
@@ -1055,6 +1055,81 @@
 
 	// Three twinkling stars: meal ideas are ready
 	const NEWS = '<span class="sparkles" aria-label="meal ideas ready"><i></i><i></i><i></i></span>';
+
+	// ---------------------------------------------------------------- sideways rows with a mouse
+
+	// The rows that scroll sideways (Stock's groups and filters, a product's batches...) are
+	// made for a finger. With a mouse they can be dragged, and arrows at their edges show
+	// there's more and step to it. The arrows sit inside the row, pinned to its edges.
+	const ROWS = '.scroller, .batches';
+	function fitArrows(row)
+	{
+		const max = row.scrollWidth - row.clientWidth;
+		row.classList.toggle('more-l', max > 1 && row.scrollLeft > 1);
+		row.classList.toggle('more-r', max > 1 && row.scrollLeft < max - 1);
+	}
+	function addArrows(row)
+	{
+		if (row.querySelector(':scope > .row-arrow')) return;
+		const gap = parseFloat(getComputedStyle(row).columnGap) || 0;
+		row.style.setProperty('--row-gap', gap + 'px');
+		row.insertAdjacentHTML('afterbegin', `<button type="button" class="row-arrow l" tabindex="-1" aria-label="Scroll left">${icon('chevL')}</button>`);
+		row.insertAdjacentHTML('beforeend', `<button type="button" class="row-arrow r" tabindex="-1" aria-label="Scroll right">${icon('chevR')}</button>`);
+		fitArrows(row);
+	}
+	const rowsIn = (root) => (root.matches && root.matches(ROWS) ? [root] : []).concat(root.querySelectorAll ? [...root.querySelectorAll(ROWS)] : []);
+	if (matchMedia('(hover: hover) and (pointer: fine)').matches)
+	{
+		new MutationObserver((list) =>
+		{
+			for (const m of list) for (const n of m.addedNodes) if (n.nodeType === 1 && !n.classList.contains('row-arrow')) rowsIn(n).forEach(addArrows);
+			// A row whose cards changed in place may now fit, or not
+			document.querySelectorAll(ROWS).forEach(fitArrows);
+		}).observe(document.body, { childList: true, subtree: true });
+		document.querySelectorAll(ROWS).forEach(addArrows);
+		document.addEventListener('scroll', (e) => { if (e.target.matches && e.target.matches(ROWS)) fitArrows(e.target); }, true);
+		window.addEventListener('resize', () => document.querySelectorAll(ROWS).forEach(fitArrows));
+	}
+	document.addEventListener('click', (e) =>
+	{
+		const arrow = e.target.closest('.row-arrow');
+		if (!arrow) return;
+		e.stopPropagation();
+		const row = arrow.parentElement;
+		row.scrollBy({ left: (arrow.classList.contains('l') ? -1 : 1) * row.clientWidth * 0.8, behavior: 'smooth' });
+	}, true);
+
+	// Dragged with the mouse, a row scrolls; the click that ends the drag isn't a tap on a card
+	let rowDrag = null;
+	document.addEventListener('pointerdown', (e) =>
+	{
+		if (e.pointerType !== 'mouse' || e.button !== 0 || e.target.closest('.row-arrow, input, textarea')) return;
+		const row = e.target.closest(ROWS);
+		if (!row || row.scrollWidth <= row.clientWidth) return;
+		rowDrag = { row, x: e.clientX, left: row.scrollLeft, moved: false };
+	});
+	document.addEventListener('pointermove', (e) =>
+	{
+		if (!rowDrag) return;
+		const dx = e.clientX - rowDrag.x;
+		if (!rowDrag.moved && Math.abs(dx) < 6) return;
+		if (!rowDrag.moved) { rowDrag.moved = true; rowDrag.row.classList.add('row-dragging'); }
+		rowDrag.row.scrollLeft = rowDrag.left - dx;
+	});
+	const endRowDrag = () =>
+	{
+		if (!rowDrag) return;
+		const d = rowDrag;
+		rowDrag = null;
+		d.row.classList.remove('row-dragging');
+		if (!d.moved) return;
+		const eat = (e) => { e.stopPropagation(); e.preventDefault(); };
+		window.addEventListener('click', eat, true);
+		setTimeout(() => window.removeEventListener('click', eat, true), 80);
+	};
+	document.addEventListener('pointerup', endRowDrag);
+	document.addEventListener('pointercancel', endRowDrag);
+	document.addEventListener('dragstart', (e) => { if (e.target.closest && e.target.closest(ROWS)) e.preventDefault(); });
 
 	function renderNav()
 	{

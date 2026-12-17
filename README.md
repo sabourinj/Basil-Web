@@ -12,7 +12,7 @@ unmodified Grocy server, and installs as a Home Assistant add-on next to the Gro
 
 ## ✨ What's in it
 
-* **Scan:** purchase, consume or open by barcode or Grocycode. Read codes with the camera (in any current
+* **Scan:** purchase or consume by barcode or Grocycode. Read codes with the camera (in any current
   browser, over https), or with a USB or Bluetooth scanner in keyboard mode, with no setup.
   * Unknown barcodes are looked up in Grocy, or in Open Food Facts, Open Products Facts and UPCitemdb, and
     the product is created with its picture.

@@ -478,6 +478,62 @@ svg.i {
 	display: none;
 }
 
+/* Arrows at the ends of a sideways row, for a mouse (added by app.js). They're pinned to the
+   row's edges and take no room: a negative margin gives back their width and the row's gap. */
+.row-arrow {
+	display: none;
+	position: sticky;
+	z-index: 2;
+	flex: none;
+	align-self: center;
+	width: 34px;
+	height: 34px;
+	border-radius: 50%;
+	place-items: center;
+	background: var(--surface-solid);
+	color: var(--text);
+	border: 1px solid var(--border-strong);
+	box-shadow: 0 2px 10px rgba(0, 0, 0, .25);
+}
+
+.row-arrow svg {
+	width: 22px;
+	height: 22px;
+}
+
+.row-arrow.l {
+	left: 2px;
+	order: -1;
+	margin-right: calc(-34px - var(--row-gap, 10px));
+}
+
+.row-arrow.r {
+	right: 2px;
+	order: 9999;
+	margin-left: calc(-34px - var(--row-gap, 10px));
+}
+
+.more-l > .row-arrow.l,
+.more-r > .row-arrow.r {
+	display: grid;
+}
+
+@media not ((hover: hover) and (pointer: fine)) {
+	.row-arrow {
+		display: none !important;
+	}
+}
+
+.row-dragging {
+	cursor: grabbing;
+	-webkit-user-select: none;
+	user-select: none;
+}
+
+.row-dragging * {
+	cursor: grabbing !important;
+}
+
 .loc-tile {
 	flex: none;
 	min-width: 132px;
@@ -2837,14 +2893,6 @@ body.auditing .tabbar {
 
 .mode-switch.m-consume button.on svg {
 	color: var(--warn);
-}
-
-.mode-switch.m-open button.on svg {
-	color: #90caf9;
-}
-
-[data-theme="light"] .mode-switch.m-open button.on svg {
-	color: #1565c0;
 }
 
 @media (max-width: 420px) {
