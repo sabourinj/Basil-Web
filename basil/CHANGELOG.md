@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.8
+
+- Scan is laid out as on Android: the barcode field at the top, the camera filling the screen below it with the
+  result coming up under it, and the modes (or Transfer's banner) at the bottom, by your thumb. Earlier scans
+  are a scroll away below.
+
 ## 0.4.7
 
 - Meal pictures on a wide Plan show the middle of the picture, not just its top.

@@ -90,32 +90,54 @@
 	{
 		const m = mode();
 		const dl = deviceLoc();
+		// As on Android: the barcode field at the top, the camera filling the middle with the
+		// result coming up under it, and the modes at the bottom, under the thumb
 		v.innerHTML = `
 			${topbar('Scan', `
 				<button class="icon-btn" data-act="leftovers" title="Add leftovers">${icon('takeout')}</button>
 				<button class="icon-btn ${S.ui.transfer ? 'on' : ''}" data-act="transfer" title="Transfer mode">${icon('moveDown')}</button>`)}
-			${S.ui.transfer ? `
-			<div class="banner transfer">${icon('moveDown')}<span>Moving scanned items to<b>${esc((loc(S.ui.transfer) || {}).name || '?')}</b></span><button class="btn danger" data-act="transfer-end">End</button></div>` : `
-			${dl && (m.id === 'purchase' || m.id === 'consume') ? `<div class="faint scan-loc">${B.locIcon(dl)}${m.id === 'purchase' ? 'Purchases go to' : 'Consumes from'} ${esc(dl.name)}${m.id === 'consume' ? ' first' : ''}</div>` : ''}
-			<div class="mode-switch m-${m.id}" role="tablist">
-				${modes().map((x) => `<button class="${x.id === m.id ? 'on' : ''}" data-act="scan-mode" data-id="${x.id}" role="tab">${icon(x.icon)}${x.label}</button>`).join('')}
-			</div>`}
-			${S.ui.link ? `<div class="banner link">${icon('link')}<span>Linking to <b>${esc(S.ui.link.p.name)}</b>: scan the single item's barcode</span><button class="btn" data-act="link-cancel">Cancel</button></div>` : ''}
-			<div id="scan-hero">${heroHtml()}</div>
-			<div id="scan-result">${resultHtml()}</div>
-			<div class="scan-input-row">
-				<label class="search">
-					${icon('qr')}
-					<input id="scan-input" placeholder="Type a barcode" autocomplete="off" inputmode="numeric">
-				</label>
-				${prefs.produce ? `<button class="btn produce-btn" data-act="produce" title="Produce without a barcode">${icon('pepper')}</button>` : ''}
+			<div class="scan-screen" id="scan-screen">
+				<div class="scan-input-row">
+					<label class="search">
+						${icon('qr')}
+						<input id="scan-input" placeholder="Type a barcode" autocomplete="off" inputmode="numeric">
+					</label>
+					${prefs.produce ? `<button class="btn produce-btn" data-act="produce" title="Produce without a barcode">${icon('pepper')}</button>` : ''}
+				</div>
+				${S.ui.link ? `<div class="banner link">${icon('link')}<span>Linking to <b>${esc(S.ui.link.p.name)}</b>: scan the single item's barcode</span><button class="btn" data-act="link-cancel">Cancel</button></div>` : ''}
+				<div class="scan-stage">
+					<div id="scan-hero">${heroHtml()}</div>
+					<div id="scan-result">${resultHtml()}</div>
+				</div>
+				<div class="scan-bottom">
+					${S.ui.transfer ? `
+					<div class="banner transfer">${icon('moveDown')}<span>Moving scanned items to<b>${esc((loc(S.ui.transfer) || {}).name || '?')}</b></span><button class="btn danger" data-act="transfer-end">End</button></div>` : `
+					${dl && (m.id === 'purchase' || m.id === 'consume') ? `<div class="faint scan-loc">${B.locIcon(dl)}${m.id === 'purchase' ? 'Purchases go to' : 'Consumes from'} ${esc(dl.name)}${m.id === 'consume' ? ' first' : ''}</div>` : ''}
+					<div class="mode-switch m-${m.id}" role="tablist">
+						${modes().map((x) => `<button class="${x.id === m.id ? 'on' : ''}" data-act="scan-mode" data-id="${x.id}" role="tab">${icon(x.icon)}${x.label}</button>`).join('')}
+					</div>`}
+				</div>
 			</div>
 			<div class="stack" id="scan-log">${S.ui.scans.filter((r) => r !== S.ui.result).map(logHtml).join('')}</div>`;
+		fitScan();
 		placeLiveCam();
 		armResult();
 		// On a phone, focusing the field would pop the keyboard up over the camera
 		if (matchMedia('(pointer: fine)').matches) setTimeout(() => { const i = $('#scan-input'); if (i && !$('.sheet.open')) i.focus(); }, 30);
 	}
+
+	// The scan screen fills the window down to the tab bar, so the modes sit at the bottom;
+	// earlier scans are below it, a scroll away
+	function fitScan()
+	{
+		const el = $('#scan-screen');
+		if (!el) return;
+		const tabbar = $('.tabbar');
+		const below = tabbar && getComputedStyle(tabbar).display !== 'none' ? tabbar.offsetHeight : 0;
+		const top = el.getBoundingClientRect().top + window.scrollY;
+		el.style.height = Math.max(420, window.innerHeight - top - below - 16) + 'px';
+	}
+	window.addEventListener('resize', () => { if (S.route === 'scan') fitScan(); });
 
 	function heroHtml()
 	{
@@ -136,7 +158,7 @@
 			<button class="scan-hero tap" type="button" data-act="cam-start">
 				${icon('camera')}
 				<b>Tap to scan</b>
-				Point the camera at barcodes to ${verb} them. A USB or Bluetooth scanner works too, or type a code below.
+				Point the camera at barcodes to ${verb} them. A USB or Bluetooth scanner works too, or type a code above.
 				${S.ui.camError ? `<small class="scan-note err">${esc(S.ui.camError)}</small>` : ''}
 			</button>`;
 	}
