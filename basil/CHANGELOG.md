@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.14
+
+- Settings' product groups show the same icons as Stock's group chips, instead of one generic icon for all.
+
 ## 0.4.13
 
 - Scan's **Tap to scan** shows just its title, without the line of help under it.

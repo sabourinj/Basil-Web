@@ -3,7 +3,7 @@
 (function (B)
 {
 	'use strict';
-	const { C, S, PROXIED, STANDALONE, LINKS, U, get, post, put, del, esc, $, icon, topbar, renderView, renderNav, openSheet, closeSheet, toast, actions,
+	const { C, S, PROXIED, STANDALONE, LINKS, U, get, post, put, del, esc, $, icon, groupIcon, topbar, renderView, renderNav, openSheet, closeSheet, toast, actions,
 		prefs, setPref, aiReady, loc, sound, buzz, dialog, confirmDialog, pickDialog, loadStock, refresh, ufv } = B;
 
 	const LOOKUPS = [
@@ -28,7 +28,7 @@
 
 	const row = (o) => `
 		<button class="set-row" ${o.act ? `data-act="${o.act}"` : ''} ${o.id ? `data-id="${esc(o.id)}"` : ''}>
-			${o.icon ? `<span class="ico">${icon(o.icon)}</span>` : ''}
+			${o.icon || o.iconHtml ? `<span class="ico">${o.iconHtml || icon(o.icon)}</span>` : ''}
 			<span><b>${esc(o.label)}</b>${o.sub ? `<small class="${o.subCls || ''}">${esc(o.sub)}</small>` : ''}</span>
 			${o.value != null ? `<em>${esc(o.value)}</em>` : ''}
 			${o.toggle != null ? `<span class="toggle ${o.toggle ? 'on' : ''}"></span>` : ''}
@@ -58,7 +58,7 @@
 			${S.data.locations.map((l) => row({ act: 'set-loc', id: l.id, icon: l.is_freezer == 1 ? 'snow' : 'pin', label: l.name, sub: l.is_freezer == 1 ? 'Freezer' : '' })).join('')}
 			${row({ act: 'set-loc', id: '', icon: 'plus', label: 'Add location' })}
 			<div class="set-sub">Product groups in Grocy</div>
-			${S.data.groups.map((g) => row({ act: 'set-group', id: g.id, icon: 'group', label: g.name, sub: 'Due dates: ' + (STRATEGIES[ufv(g, 'expiration_strategy') || 'ai_estimate'] || ufv(g, 'expiration_strategy')) })).join('')}
+			${S.data.groups.map((g) => row({ act: 'set-group', id: g.id, iconHtml: groupIcon(g.name), label: g.name, sub: 'Due dates: ' + (STRATEGIES[ufv(g, 'expiration_strategy') || 'ai_estimate'] || ufv(g, 'expiration_strategy')) })).join('')}
 			${row({ act: 'set-group', id: '', icon: 'plus', label: 'Add product group' })}`;
 		out.shop = `
 			<div class="section-label">Shop</div>
