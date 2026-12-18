@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.12
+
+- Stock's product cards fit the screen again. One product with a long location line used to widen every column,
+  pushing the right-hand column (or a phone's only column) off the edge.
+
 ## 0.4.11
 
 - Shop's settings no longer show Stock's. Shop has its own section, as on Android: **Due soon** sets how many days
