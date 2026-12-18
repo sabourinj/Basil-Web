@@ -74,7 +74,7 @@
 	const flag = (name) => C.featureFlags['GROCY_FEATURE_FLAG_' + name] !== false;
 	C.dueSoonDays = parseInt(C.userSettings.stock_due_soon_days || 5, 10);
 	const NEVER = '2999-12-31';
-	const VERSION = '0.4.12';
+	const VERSION = '0.4.13';
 
 	// ---------------------------------------------------------------- this device's settings
 	// Kept in this browser, like the Android app keeps them on the device
@@ -752,7 +752,23 @@
 			weekOffset: 0, makeOpen: false,
 			scanMode: 'purchase', scans: []
 		},
-		theme: localStorage.getItem('basil.theme') || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark')
+		// 'system' (the default) follows the device's light or dark setting as it changes; 'light' or 'dark' fixes it
+		themePref: ['light', 'dark'].includes(localStorage.getItem('basil.theme')) ? localStorage.getItem('basil.theme') : 'system',
+		theme: 'dark'
+	};
+	const lightQuery = matchMedia('(prefers-color-scheme: light)');
+	const applyTheme = () =>
+	{
+		S.theme = S.themePref === 'light' || S.themePref === 'dark' ? S.themePref : lightQuery.matches ? 'light' : 'dark';
+		document.documentElement.dataset.theme = S.theme;
+	};
+	applyTheme();
+	lightQuery.addEventListener('change', () => { if (S.themePref === 'system') applyTheme(); });
+
+	const THEMES = {
+		system: { label: 'System', sub: 'Light or dark, as this device is set' },
+		light: { label: 'Light' },
+		dark: { label: 'Dark' }
 	};
 
 	const loc = (id) => S.data.locations.find((l) => l.id == id);
@@ -1223,11 +1239,14 @@
 
 	const actions = {
 		refresh: () => refresh(),
-		theme: () =>
+		theme: async () =>
 		{
-			S.theme = S.theme === 'dark' ? 'light' : 'dark';
-			localStorage.setItem('basil.theme', S.theme);
-			document.documentElement.dataset.theme = S.theme;
+			const v = await pickDialog({ title: 'Theme', items: Object.entries(THEMES).map(([k, t]) => ({ value: k, label: t.label, sub: t.sub, right: k === S.themePref ? '✓' : '' })) });
+			if (!v) return;
+			S.themePref = v;
+			if (v === 'system') localStorage.removeItem('basil.theme');
+			else localStorage.setItem('basil.theme', v);
+			applyTheme();
 			renderView();
 		},
 		flutter: () => flutter(),
@@ -1289,7 +1308,7 @@
 		renderNav, renderShell, topbar, renderView, openSheet, closeSheet, toast, actions, route, restart,
 		prefs, setPref, aiReady, raw, httpError, truthy, ufv, flagged, ensureUserfields,
 		productPictureUrl, shrinkImage, newPictureName, setProductPicture, uploadUserfile, choosePhoto, viewPhoto,
-		labels, printEntry, printProduct, sound, buzz, dialog, confirmDialog, pickDialog, numberDialog, dateDialog,
+		THEMES, labels, printEntry, printProduct, sound, buzz, dialog, confirmDialog, pickDialog, numberDialog, dateDialog,
 		loadScriptOnce, qrSvg, STORE_KEY, VERSION, classic: () => CLASSIC
 	});
 

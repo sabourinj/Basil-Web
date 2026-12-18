@@ -157,7 +157,6 @@
 			<button class="scan-hero tap" type="button" data-act="cam-start">
 				${icon('camera')}
 				<b>Tap to scan</b>
-				Point the camera at barcodes to ${verb} them. A USB or Bluetooth scanner works too, or type a code above.
 				${S.ui.camError ? `<small class="scan-note err">${esc(S.ui.camError)}</small>` : ''}
 			</button>`;
 	}

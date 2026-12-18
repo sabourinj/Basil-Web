@@ -53,7 +53,7 @@
 		out.stock = `
 			<div class="section-label">Stock</div>
 			${row({ act: 'set-sort', icon: 'sort', label: 'Sort order', value: SORTS[prefs.sort] || SORTS.smart })}
-			${row({ act: 'theme', icon: S.theme === 'dark' ? 'sun' : 'moon', label: 'Theme', value: S.theme === 'dark' ? 'Dark' : 'Light' })}
+			${row({ act: 'theme', icon: S.theme === 'dark' ? 'moon' : 'sun', label: 'Theme', value: B.THEMES[S.themePref].label })}
 			<div class="set-sub">Locations in Grocy</div>
 			${S.data.locations.map((l) => row({ act: 'set-loc', id: l.id, icon: l.is_freezer == 1 ? 'snow' : 'pin', label: l.name, sub: l.is_freezer == 1 ? 'Freezer' : '' })).join('')}
 			${row({ act: 'set-loc', id: '', icon: 'plus', label: 'Add location' })}
@@ -371,7 +371,7 @@
 
 	// The theme row lives here now; redraw it after switching
 	const theme = actions.theme;
-	actions.theme = () => { theme(); draw(); };
+	actions.theme = async () => { await theme(); draw(); };
 
 	document.addEventListener('input', (e) =>
 	{

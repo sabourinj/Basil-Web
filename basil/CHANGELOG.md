@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.13
+
+- Scan's **Tap to scan** shows just its title, without the line of help under it.
+- The produce button's pepper is drawn in the text colour (white in the dark theme) instead of green.
+- **Theme** in Settings now offers **System**, **Light** and **Dark**. System, the default, follows the device's
+  light or dark setting and switches with it. A theme you picked before stays until you choose System.
+
 ## 0.4.12
 
 - Stock's product cards fit the screen again. One product with a long location line used to widen every column,

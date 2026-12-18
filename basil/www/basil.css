@@ -2862,7 +2862,7 @@ body.auditing .tabbar {
 	padding: 0;
 	border-radius: 16px;
 	flex: none;
-	color: var(--accent);
+	color: var(--text);
 }
 
 .produce-btn svg {
