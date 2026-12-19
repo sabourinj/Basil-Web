@@ -3719,6 +3719,151 @@ button.set-row:hover {
 	margin-top: 4px;
 }
 
+/* Chores: By when / By person, and a card per person with a row per chore */
+.seg.chore-views {
+	display: inline-grid;
+	flex: none;
+	margin: 0;
+	padding: 3px;
+	border-radius: 14px;
+}
+
+.seg.chore-views button {
+	height: 34px;
+	padding: 0 14px;
+	border-radius: 11px;
+	white-space: nowrap;
+}
+
+.chore-person {
+	display: grid;
+	gap: 2px;
+	align-content: start;
+	padding: 12px 10px 10px;
+}
+
+.chore-person header {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	padding: 0 6px 8px;
+}
+
+.chore-person header b {
+	flex: 1;
+	min-width: 0;
+	font-size: 17px;
+	font-weight: 700;
+}
+
+.chore-person header b small {
+	font-weight: 600;
+	color: var(--text-3);
+}
+
+.chore-person .avatar {
+	width: 32px;
+	height: 32px;
+	border-radius: 50%;
+	display: grid;
+	place-items: center;
+	flex: none;
+	font-weight: 700;
+	background: var(--accent-soft);
+	color: var(--accent);
+}
+
+.chore-person .status {
+	font-size: 13px;
+	font-weight: 700;
+	color: var(--text-2);
+}
+
+.chore-person.today .avatar,
+.chore-person.today .status {
+	color: var(--warn);
+}
+
+.chore-person.today .avatar {
+	background: var(--warn-soft);
+}
+
+.chore-person.late {
+	border-color: color-mix(in srgb, var(--danger) 70%, transparent);
+}
+
+.chore-person.late .avatar,
+.chore-person.late .status {
+	color: var(--danger);
+}
+
+.chore-person.late .avatar {
+	background: var(--danger-soft);
+}
+
+.chore-row {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	padding: 8px 6px;
+	border-radius: 12px;
+	cursor: pointer;
+}
+
+.chore-row:hover {
+	background: var(--surface-2);
+}
+
+.chore-row .what {
+	flex: 1;
+	min-width: 0;
+}
+
+.chore-row .what b {
+	display: block;
+	font-weight: 600;
+}
+
+.chore-row .what small {
+	display: block;
+	font-size: 13px;
+	color: var(--text-2);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.chore-row.all-done {
+	cursor: default;
+	color: var(--accent);
+}
+
+.chore-row.all-done:hover {
+	background: none;
+}
+
+.chore-row.all-done .mark {
+	width: 26px;
+	height: 26px;
+	border-radius: 50%;
+	display: grid;
+	place-items: center;
+	flex: none;
+	background: var(--accent-soft);
+}
+
+.chore-more {
+	justify-self: start;
+	margin: 4px 6px 0;
+	font-size: 13px;
+	font-weight: 600;
+	color: var(--text-3);
+}
+
+.chore-more:hover {
+	color: var(--text);
+}
+
 .ingredients {
 	display: grid;
 	gap: 2px;

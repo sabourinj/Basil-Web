@@ -61,6 +61,10 @@
 	const cacheKey = (e) => 'basil.entityItems.' + e.id;
 	const loading = new Map();
 	const loadedAt = new Map();
+	// While a first load runs, the items it has so far, so the page isn't blank until the last one arrives
+	const partial = new Map();
+	const FIRST_DRAW = 16;
+	const DRAW_EVERY_MS = 600;
 	S.ui.entityProgress = null;
 
 	// What this device last saw of an entity's items, into memory if it isn't there yet
@@ -86,6 +90,7 @@
 		catch (err) { /* too big for this browser's storage: it stays in memory only */ }
 	}
 
+	const progressText = (p) => (p && p.total ? `Loading ${p.done} of ${p.total}…` : 'Loading…');
 	const stale = (e) => Date.now() - (loadedAt.get(String(e.id)) || 0) > FRESH_MS;
 
 	// One load per entity at a time: the page and the route both ask for it
@@ -105,12 +110,21 @@
 			else
 			{
 				out = new Array(rows.length);
-				let next = 0, done = 0;
+				const got = [];
+				let next = 0, done = 0, drawn = 0;
 				const progress = () =>
 				{
 					S.ui.entityProgress = { id, done, total: rows.length };
+					// The first few show as soon as they're in, then more every so often, when nothing is on screen yet
+					const now = Date.now();
+					if (done && done < rows.length && (done === Math.min(FIRST_DRAW, rows.length) || now - drawn > DRAW_EVERY_MS))
+					{
+						drawn = now;
+						partial.set(id, got.slice());
+						if (sameEntity(e) && !S.data.entityItems.has(id)) drawItems();
+					}
 					const el = $('#entity-progress');
-					if (el) el.textContent = `Loading ${done} of ${rows.length}…`;
+					if (el) el.textContent = progressText(S.ui.entityProgress);
 				};
 				const worker = async () =>
 				{
@@ -119,8 +133,9 @@
 						const i = next++;
 						const values = await get(`/userfields/${key(e)}/${rows[i].id}`).catch(() => ({}));
 						out[i] = Object.assign({}, rows[i], { values: values || {} });
+						got.push(out[i]);
 						done++;
-						if (done % 10 === 0) progress();
+						progress();
 					}
 				};
 				progress();
@@ -129,7 +144,7 @@
 			loadedAt.set(id, Date.now());
 			keep(e, out);
 			return out;
-		})().finally(() => { loading.delete(id); S.ui.entityProgress = null; });
+		})().finally(() => { loading.delete(id); partial.delete(id); S.ui.entityProgress = null; });
 		loading.set(id, job);
 		return job;
 	}
@@ -236,9 +251,9 @@
 				</div>
 				${fields.length ? `<div class="seg views" role="group" aria-label="View">${VIEWS.map((x) => `<button type="button" class="${x.id === view ? 'on' : ''}" data-act="entity-view" data-entity="${e.id}" data-v="${x.id}" title="${x.label}" aria-label="${x.label}" aria-pressed="${x.id === view}">${icon(x.icon)}</button>`).join('')}</div>` : ''}
 			</div>
-			<div id="entity-list">${items ? '' : `<div class="faint" id="entity-progress" style="margin:4px 2px 10px">${S.ui.entityProgress && S.ui.entityProgress.id == e.id ? `Loading ${S.ui.entityProgress.done} of ${S.ui.entityProgress.total}…` : 'Loading…'}</div><div class="stack"><div class="skeleton"></div><div class="skeleton"></div></div>`}</div>`;
+			<div id="entity-list">${items ? '' : `<div class="faint" id="entity-progress" style="margin:4px 2px 10px">${progressText(S.ui.entityProgress && S.ui.entityProgress.id == e.id ? S.ui.entityProgress : null)}</div><div class="stack"><div class="skeleton"></div><div class="skeleton"></div></div>`}</div>`;
 		if (typing != null && $('#entity-q')) { $('#entity-q').focus(); $('#entity-q').setSelectionRange(typing, typing); }
-		if (items) drawItems();
+		if (items || partial.has(String(e.id))) drawItems();
 		if (!items || stale(e)) loadItems(e).then(() => { if (sameEntity(e)) drawItems(); }).catch((err) => toast(err.message, { error: true }));
 	}
 
@@ -257,8 +272,11 @@
 			return;
 		}
 		const view = viewOf(e);
-		const items = (cachedItems(e) || []).map((it) => ({ it, title: titleOf(e, it) }))
-			.sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base', numeric: true }));
+		const all = cachedItems(e);
+		// Still loading: what's in so far, in the order it came, so cards are added below rather than jumping about
+		const soFar = all ? null : partial.get(String(e.id));
+		const items = (all || soFar || []).map((it) => ({ it, title: titleOf(e, it) }));
+		if (!soFar) items.sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base', numeric: true }));
 		searchIndex = items.map(({ it, title }) => [title].concat(fields.map((f) => shown(f, it.values[f.name]))).join(' \u0001 ').toLowerCase());
 		if (!items.length)
 		{
@@ -299,7 +317,8 @@
 				</div>
 			</button>`;
 		}).join('');
-		host.innerHTML = `<div class="${view === 'tiles' ? 'entity-tiles' : view === 'list' ? 'entity-rows card' : 'grid'}">${cards}</div>
+		const loadingLine = soFar ? `<div class="faint" id="entity-progress" style="margin:4px 2px 10px">${progressText(S.ui.entityProgress)}</div>` : '';
+		host.innerHTML = `${loadingLine}<div class="${view === 'tiles' ? 'entity-tiles' : view === 'list' ? 'entity-rows card' : 'grid'}">${cards}</div>
 			<div class="empty" id="entity-none" hidden>${icon('search')}<div>Nothing matches.</div></div>`;
 		filterItems();
 	}

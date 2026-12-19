@@ -6,7 +6,7 @@
 {
 	'use strict';
 	const { C, S, LINKS, U, flag, get, post, put, del, esc, $, nf, icon, thumb, parseDay, today, daysUntil, fmtDay,
-		topbar, renderView, renderNav, openSheet, closeSheet, toast, actions, confirmDialog, dialog, dateDialog } = B;
+		topbar, renderView, renderNav, openSheet, closeSheet, toast, actions, confirmDialog, dialog, dateDialog, prefs, setPref } = B;
 
 	const NEVER = '2999';
 	const DAYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
@@ -100,6 +100,32 @@
 	const turnOf = (c) => c.next_execution_assigned_user ? userName(c.next_execution_assigned_user) : userName(userById(c.next_execution_assigned_to_user_id));
 	const mine = (c) => C.userId != null && c.next_execution_assigned_to_user_id == C.userId;
 
+	// What a chore lists in its description, one "• Name (detail)" line each (an automation can keep these up
+	// to date, e.g. which batteries to replace): the first item and how many more
+	function listedText(d)
+	{
+		if (!d || !d.description) return '';
+		const items = B.htmlToText(d.description).split('\n').map((l) => l.trim()).filter((l) => l.startsWith('•')).map((l) => l.replace(/^•\s*/, '')).filter(Boolean);
+		return items.length ? items[0] + (items.length > 1 ? ` +${items.length - 1}` : '') : '';
+	}
+
+	// Where a chore stands, as a chore board shows it: late (due an earlier day), due today with its time
+	// gone by, due today, or coming up. Tags give the time, "Today" for day-only chores, or the weekday.
+	function stateOf(c)
+	{
+		if (!scheduled(c)) return null;
+		const at = asDate(c.next_estimated_execution_time);
+		const days = daysUntil(c.next_estimated_execution_time);
+		const dateOnly = c.track_date_only == 1 || /00:00:00$/.test(c.next_estimated_execution_time);
+		if (days < 0) return { rank: 0, cls: 'red', tag: 'Late', days };
+		if (days === 0)
+		{
+			const when = dateOnly ? 'Today' : timeText(at);
+			return !dateOnly && at < new Date() ? { rank: 1, cls: 'amber', tag: when, days } : { rank: 2, cls: 'green', tag: when, days };
+		}
+		return { rank: 3, cls: '', tag: days === 1 ? 'Tomorrow' : days < 7 ? at.toLocaleDateString(C.locale, { weekday: 'short' }) : fmtDay(at), days };
+	}
+
 	// Due now: overdue and due today, for the side menu
 	const dueNow = () => S.data.chores.filter((c) => { const d = defOf(c.chore_id); return (!d || d.active != 0) && dueOf(c).rank <= 1; }).length;
 
@@ -117,16 +143,18 @@
 	{
 		const all = S.data.chores.filter((c) => { const d = defOf(c.chore_id); return !d || d.active != 0; });
 		const assigned = all.some((c) => c.next_execution_assigned_to_user_id);
-		const onlyMine = S.ui.choresMine && assigned;
+		const byPerson = assigned && prefs.choresView === 'person';
+		const onlyMine = S.ui.choresMine && assigned && !byPerson;
 		const shown = (onlyMine ? all.filter(mine) : all).map((c) => ({ c, due: dueOf(c) }))
 			.sort((a, b) => a.due.rank - b.due.rank || String(a.c.next_estimated_execution_time).localeCompare(String(b.c.next_estimated_execution_time)) || a.c.chore_name.localeCompare(b.c.chore_name));
 		v.innerHTML = `
 			${topbar('Chores', LINKS ? `<a class="icon-btn" href="${U('/choresoverview')}" title="Chores in Grocy">${icon('external')}</a>` : '')}
 			<div class="scroller" style="margin-bottom:12px">
 				<button class="chip" data-act="chore-edit" data-id="">${icon('plus')}Add chore</button>
-				${assigned ? `<button class="chip ${onlyMine ? '' : 'on'}" data-act="chores-mine" data-id="">Everyone’s</button><button class="chip ${onlyMine ? 'on' : ''}" data-act="chores-mine" data-id="1">My turn</button>` : ''}
+				${assigned ? `<div class="seg chore-views" role="group" aria-label="Show chores"><button type="button" class="${byPerson ? '' : 'on'}" data-act="chores-view" data-v="due" aria-pressed="${!byPerson}">By when</button><button type="button" class="${byPerson ? 'on' : ''}" data-act="chores-view" data-v="person" aria-pressed="${byPerson}">By person</button></div>` : ''}
+				${assigned && !byPerson ? `<button class="chip ${onlyMine ? '' : 'on'}" data-act="chores-mine" data-id="">Everyone’s</button><button class="chip ${onlyMine ? 'on' : ''}" data-act="chores-mine" data-id="1">My turn</button>` : ''}
 			</div>
-			${shown.length ? GROUPS.map((g) =>
+			${byPerson ? renderByPerson(all) : shown.length ? GROUPS.map((g) =>
 			{
 				const rows = shown.filter((x) => x.due.rank === g.rank);
 				if (!rows.length) return '';
@@ -136,15 +164,68 @@
 			: `<div class="empty">${icon('home')}<b>No chores in Grocy yet</b><div>Add the jobs that come round again, like watering plants or changing the bed, and Basil shows when each is due.</div></div>`}`;
 	}
 
+	// By person: everyone who takes turns at something, each with what's late, due today and coming up
+	// (within the due-soon days), and Anyone last for chores nobody is assigned to
+	function renderByPerson(all)
+	{
+		const ids = new Set(all.filter((c) => c.next_execution_assigned_to_user_id).map((c) => String(c.next_execution_assigned_to_user_id)));
+		for (const d of S.data.choreDefs)
+			if (d.active != 0 && d.assignment_type && d.assignment_type !== 'no-assignment')
+				String(d.assignment_config || '').split(',').map((x) => x.trim()).filter(Boolean).forEach((x) => ids.add(x));
+		const people = (S.data.users || []).filter((u) => ids.has(String(u.id)));
+		// Without the user list (it needs Grocy's user admin permission), the names Grocy sends with each chore
+		for (const c of all)
+			if (c.next_execution_assigned_user && !people.some((u) => u.id == c.next_execution_assigned_to_user_id)) people.push(c.next_execution_assigned_user);
+		const cols = people.map((u) => ({ id: u.id, name: userName(u), me: C.userId != null && u.id == C.userId, chores: all.filter((c) => c.next_execution_assigned_to_user_id == u.id) }));
+		const anyone = all.filter((c) => !c.next_execution_assigned_to_user_id);
+		if (anyone.length) cols.push({ id: null, name: 'Anyone', chores: anyone });
+		return `<div class="grid chore-people">${cols.map(personCard).join('')}</div>`;
+	}
+
+	function personCard(col)
+	{
+		const rows = col.chores.map((c) => ({ c, st: stateOf(c) })).filter((x) => x.st && x.st.days <= soonDays())
+			.sort((a, b) => a.st.rank - b.st.rank || String(a.c.next_estimated_execution_time).localeCompare(String(b.c.next_estimated_execution_time)) || a.c.chore_name.localeCompare(b.c.chore_name));
+		const late = rows.filter((x) => x.st.rank === 0).length;
+		const now = rows.filter((x) => x.st.rank <= 2).length;
+		const more = col.chores.length - rows.length;
+		const status = late ? 'late' : now ? 'today' : 'clear';
+		return `
+			<section class="card chore-person ${status}">
+				<header>
+					<span class="avatar">${col.id == null ? icon('home', 'tiny') : esc(col.name.slice(0, 1).toUpperCase())}</span>
+					<b>${esc(col.name)}${col.me ? ' <small>(you)</small>' : ''}</b>
+					<span class="status">${late ? `${late} late` : now ? `${now} today` : ''}</span>
+				</header>
+				${now ? '' : `<div class="chore-row all-done"><span class="mark">${icon('check', 'tiny')}</span><span class="what"><b>All done!</b></span></div>`}
+				${rows.map(choreRow).join('')}
+				${more ? `<button class="chore-more" data-act="chores-view" data-v="due">+${more} more not due yet</button>` : ''}
+			</section>`;
+	}
+
+	function choreRow({ c, st })
+	{
+		const d = defOf(c.chore_id);
+		const items = listedText(d);
+		return `
+			<div class="chore-row" data-act="chore" data-id="${c.chore_id}" role="button">
+				<button class="check" data-act="chore-done" data-id="${c.chore_id}" aria-label="Done" title="Mark done">${icon('check')}</button>
+				<span class="what"><b>${esc(c.chore_name || (d && d.name) || 'Chore')}</b>${items ? `<small>${esc(items)}</small>` : ''}</span>
+				<span class="tag ${st.cls}">${esc(st.tag)}</span>
+			</div>`;
+	}
+
 	function choreCard({ c, due })
 	{
 		const d = defOf(c.chore_id);
 		const turn = turnOf(c);
+		const items = listedText(d);
 		return `
 			<div class="card shop-item chore-card ${due.rank === 0 ? 'bad' : ''}" data-act="chore" data-id="${c.chore_id}" role="button">
 				<button class="check" data-act="chore-done" data-id="${c.chore_id}" aria-label="Done" title="Mark done">${icon('check')}</button>
 				<div class="body">
 					<div class="title">${esc(c.chore_name || (d && d.name) || 'Chore')}</div>
+					${items ? `<div class="meta listed">${esc(items)}</div>` : ''}
 					<div class="meta">${esc([scheduleText(d), agoText(c.last_tracked_time)].filter(Boolean).join(' • '))}</div>
 					<span class="tag ${due.level === 'red' ? 'red' : due.level === 'warn' ? 'amber' : ''}">${esc(due.label)}</span>
 					${turn ? `<span class="tag ${mine(c) ? 'green' : ''}">${icon('user', 'tiny')}${esc(mine(c) ? 'Your turn' : turn + '’s turn')}</span>` : ''}
@@ -183,6 +264,7 @@
 		const turn = turnOf(c);
 		const p = d.consume_product_on_execution == 1 && d.product_id ? S.data.productsById.get(String(d.product_id)) : null;
 		const avg = parseFloat(details.average_execution_frequency_hours);
+		// Grocy's details leave skips out of last_tracked and tracked_count; the list's last_tracked_time counts them
 		sheet.innerHTML = `
 			<div class="grab"></div>
 			<h2>${esc(d.name || c.chore_name)}</h2>
@@ -200,7 +282,7 @@
 			<div class="section-label" style="margin-top:16px">Schedule</div>
 			<div class="ingredients">
 				<div class="ingredient ok"><span class="mark">${icon('calendar', 'tiny')}</span><span class="what"><b>${esc(scheduleText(d))}</b>${scheduled(c) ? `<small>Next: ${esc(asDate(c.next_estimated_execution_time).toLocaleDateString(C.locale, { weekday: 'long', month: 'short', day: 'numeric' }))}</small>` : ''}</span></div>
-				<div class="ingredient ok"><span class="mark">${icon('checks', 'tiny')}</span><span class="what"><b>${esc(agoText(c.last_tracked_time || details.last_tracked))}</b><small>${esc([details.track_count ? `${nf.format(details.track_count)} time${details.track_count == 1 ? '' : 's'} in all` : '', details.last_done_by ? `last by ${userName(details.last_done_by)}` : '', avg ? `about every ${avg >= 48 ? `${nf.format(Math.round(avg / 24))} days` : `${nf.format(Math.round(avg))} hours`}` : ''].filter(Boolean).join(' · '))}</small></span></div>
+				<div class="ingredient ok"><span class="mark">${icon('checks', 'tiny')}</span><span class="what"><b>${esc(agoText('last_tracked' in details ? details.last_tracked : c.last_tracked_time))}</b><small>${esc([details.tracked_count ? `${nf.format(details.tracked_count)} time${details.tracked_count == 1 ? '' : 's'} in all` : '', details.last_done_by ? `last by ${userName(details.last_done_by)}` : '', avg ? `about every ${avg >= 48 ? `${nf.format(Math.round(avg / 24))} days` : `${nf.format(Math.round(avg))} hours`}` : ''].filter(Boolean).join(' · '))}</small></span></div>
 				${p ? `<div class="ingredient ok"><span class="mark">${icon('stock', 'tiny')}</span><span class="what"><b>Uses ${esc(B.amountText(parseFloat(d.product_amount) || 1, p.qu_id_stock))} of ${esc(p.name)}</b><small>Taken from stock each time it’s done</small></span></div>` : ''}
 			</div>
 			${log.length ? `<div class="section-label" style="margin-top:16px">Recently</div>
@@ -229,7 +311,7 @@
 		if (opts && opts.at) body.tracked_time = opts.at;
 		if (opts && opts.skip) body.skipped = true;
 		// Mark the card done straight away; Grocy's answer brings the next due date
-		const box = document.querySelector(`.chore-card [data-act="chore-done"][data-id="${id}"]`);
+		const box = document.querySelector(`:is(.chore-card, .chore-row) [data-act="chore-done"][data-id="${id}"]`);
 		if (box && !(opts && opts.skip)) box.classList.add('on');
 		let log;
 		try { log = await post(`/chores/${id}/execute`, body); }
@@ -451,7 +533,8 @@
 		'chore-edit': (el) => { closeSheet(true); openEditor(el.dataset.id); },
 		'chore-save': (el) => saveChore(el.dataset.id),
 		'chore-delete': (el) => deleteChore(el.dataset.id),
-		'chores-mine': (el) => { S.ui.choresMine = !!el.dataset.id; renderView(); }
+		'chores-mine': (el) => { S.ui.choresMine = !!el.dataset.id; renderView(); },
+		'chores-view': (el) => { setPref('choresView', el.dataset.v); renderView(); }
 	});
 
 	Object.assign(B, { loadChores, openChore });

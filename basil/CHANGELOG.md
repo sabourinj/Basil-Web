@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.5.3
+
+- A custom entity page that has to load every item no longer stays blank until the last one arrives: the first
+  items show straight away and more are added as they come in, with how far it has got above them. Search works
+  on what has arrived so far. Once all are in, they're sorted by name as usual.
+- Chores has a **By person** view next to **By when**: a card for each person who takes turns at chores, and
+  **Anyone** for the unassigned ones. Each shows what's late, what's due today (marked once its time has
+  passed) and what's coming up, or **All done!** when nothing is due today. When a chore's description lists
+  items as `• Name (detail)` lines, the first item and how many more show under its name.
+- Chores appears with Basil Server once it has chores (its 0.1.5).
+
 ## 0.5.2
 
 - **Custom entity pages load much faster.** Basil keeps a copy of the items on this device, so a page you've
