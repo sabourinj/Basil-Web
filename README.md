@@ -1,7 +1,7 @@
 # Basil Web 🌿
 ### *A friendlier web front end for [Grocy](https://grocy.info/): scan, check stock, plan meals and shop.*
 
-Basil Web is the browser sibling of [Basil for Android](https://github.com/sabourinj/Basil). It keeps Grocy as the
+Basil Web is the browser sibling of [Basil for Android](https://github.com/sabourinj/basil-android). It keeps Grocy as the
 back end and replaces the everyday screens with Basil's card-first, touch-friendly design. Anything it doesn't
 cover yet links straight into Grocy.
 
