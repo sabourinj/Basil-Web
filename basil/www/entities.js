@@ -6,7 +6,7 @@
 (function (B)
 {
 	'use strict';
-	const { C, S, LINKS, U, get, post, put, del, raw, esc, $, nf, b64, icon, imgTag, fmtDay, parseDay, daysUntil,
+	const { C, S, links, U, get, post, put, del, raw, esc, $, nf, b64, icon, imgTag, fmtDay, parseDay, daysUntil,
 		topbar, renderView, renderNav, openSheet, closeSheet, toast, actions, confirmDialog, dialog, viewPhoto, prefs, setPref, hue } = B;
 
 	S.data.entities = [];
@@ -241,7 +241,7 @@
 		// A redraw while typing (Sync finishing) keeps the search box focused where it was
 		const typing = document.activeElement && document.activeElement.id === 'entity-q' ? document.activeElement.selectionStart : null;
 		v.innerHTML = `
-			${topbar(e.caption || e.name, LINKS ? `<a class="icon-btn" href="${U('/userobjects/' + encodeURIComponent(e.name))}" title="${esc(e.caption || e.name)} in Grocy">${icon('external')}</a>` : '')}
+			${topbar(e.caption || e.name, links() ? `<a class="icon-btn" href="${U('/userobjects/' + encodeURIComponent(e.name))}" title="${esc(e.caption || e.name)} in Grocy">${icon('external')}</a>` : '')}
 			${e.description ? `<p class="muted" style="margin:-6px 0 12px">${esc(e.description)}</p>` : ''}
 			${fields.length ? `<label class="search" style="margin-bottom:10px">${icon('search')}<input id="entity-q" type="search" autocomplete="off" enterkeyhint="search" placeholder="Search ${esc((e.caption || e.name).toLowerCase())}" value="${esc(S.ui.entityQ || '')}"><span class="hint" id="entity-count"></span></label>` : ''}
 			<div class="entity-bar">
@@ -574,7 +574,7 @@
 	function renderManage(v)
 	{
 		v.innerHTML = `
-			${topbar('Custom entities', LINKS ? `<a class="icon-btn" href="${U('/userentities')}" title="Custom entities in Grocy">${icon('external')}</a>` : '')}
+			${topbar('Custom entities', links() ? `<a class="icon-btn" href="${U('/userentities')}" title="Custom entities in Grocy">${icon('external')}</a>` : '')}
 			<p class="muted" style="margin:-6px 0 12px">Lists of your own in Grocy, like warranties, paint colors or plants, each with the fields you choose.</p>
 			<div class="scroller" style="margin-bottom:12px"><button class="chip" data-act="entity-edit" data-id="">${icon('plus')}Add custom entity</button></div>
 			${S.data.entities.length ? `<div class="grid">${S.data.entities.map((e) =>

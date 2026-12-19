@@ -5,7 +5,7 @@
 (function (B)
 {
 	'use strict';
-	const { C, S, LINKS, U, flag, get, post, put, del, esc, $, nf, icon, thumb, parseDay, today, daysUntil, fmtDay,
+	const { C, S, links, U, flag, get, post, put, del, esc, $, nf, icon, thumb, parseDay, today, daysUntil, fmtDay,
 		topbar, renderView, renderNav, openSheet, closeSheet, toast, actions, confirmDialog, dialog, dateDialog, prefs, setPref } = B;
 
 	const NEVER = '2999';
@@ -148,7 +148,7 @@
 		const shown = (onlyMine ? all.filter(mine) : all).map((c) => ({ c, due: dueOf(c) }))
 			.sort((a, b) => a.due.rank - b.due.rank || String(a.c.next_estimated_execution_time).localeCompare(String(b.c.next_estimated_execution_time)) || a.c.chore_name.localeCompare(b.c.chore_name));
 		v.innerHTML = `
-			${topbar('Chores', LINKS ? `<a class="icon-btn" href="${U('/choresoverview')}" title="Chores in Grocy">${icon('external')}</a>` : '')}
+			${topbar('Chores', links() ? `<a class="icon-btn" href="${U('/choresoverview')}" title="Chores in Grocy">${icon('external')}</a>` : '')}
 			<div class="scroller" style="margin-bottom:12px">
 				<button class="chip" data-act="chore-edit" data-id="">${icon('plus')}Add chore</button>
 				${assigned ? `<div class="seg chore-views" role="group" aria-label="Show chores"><button type="button" class="${byPerson ? '' : 'on'}" data-act="chores-view" data-v="due" aria-pressed="${!byPerson}">By when</button><button type="button" class="${byPerson ? 'on' : ''}" data-act="chores-view" data-v="person" aria-pressed="${byPerson}">By person</button></div>` : ''}

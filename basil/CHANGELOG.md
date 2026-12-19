@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.5.5
+
+Grocy's remaining master data can be changed in Basil:
+
+- **Settings → Stock** lists **quantity units** (name, plural and description: add, change or delete) and
+  **unit conversions** for every product, like 1 pack = 6 cans.
+- **Settings → Shop** lists the **shopping lists** (add, rename or delete) and the **stores** a product can
+  name as its usual store.
+- **Edit product** has **More settings**: the units it's kept, bought, used and priced in, its own unit
+  conversions, where it's used from first, its usual store, parent product, quick use and open amounts, calories,
+  weighing in its container, and Grocy's switches (move when opened, opened counts as used up, sub-products count
+  toward the low alert, don't check stock for recipes, can't be opened, no stock of its own, hide on Stock,
+  active) and label printing.
+- With **Basil Server**, which has Grocy's API but not its web pages, Basil no longer shows links into Grocy
+  (the **In Grocy** menu, Open Grocy and the open-in-Grocy buttons), and Settings names Basil Server.
+
 ## 0.5.4
 
 - The gear on **Chores** opens on a new **Chores** section: **Due soon** (how far ahead Chores shows what's

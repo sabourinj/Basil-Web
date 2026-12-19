@@ -2,7 +2,7 @@
 (function (B)
 {
 	'use strict';
-	const { C, S, LINKS, U, get, post, put, del, esc, $, nf, icon, thumb, loc, grp, amountText, loadShop, productRows, topbar, renderView, renderNav,
+	const { C, S, links, U, get, post, put, del, esc, $, nf, icon, thumb, loc, grp, amountText, loadShop, productRows, topbar, renderView, renderNav,
 		openSheet, closeSheet, toast, actions, prefs, confirmDialog, dialog } = B;
 
 	const listId = () => parseInt(S.ui.listId, 10);
@@ -57,7 +57,7 @@
 				<button class="chip" data-act="shop-notes">${icon('editNote')}Notes${hasNotes ? '<span class="dot"></span>' : ''}</button>
 				<button class="chip" data-act="shop-clear" ${done.length ? '' : 'disabled'}>${icon('checks')}Clear done (${done.length})</button>
 				${lowRows.length ? `<button class="chip" data-act="shop-low">${icon('listPlus')}Add low stock</button>` : ''}
-				${LINKS ? `<a class="chip" href="${U('/shoppinglist?list=' + S.ui.listId)}">${icon('external')}Open in Grocy</a>` : ''}
+				${links() ? `<a class="chip" href="${U('/shoppinglist?list=' + S.ui.listId)}">${icon('external')}Open in Grocy</a>` : ''}
 			</div>
 			${items.length ? sortedGroups.map(([name, its]) => `
 				${anyGroup ? `<div class="section-label">${esc(name || 'Other')}</div>` : ''}

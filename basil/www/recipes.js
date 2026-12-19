@@ -5,7 +5,7 @@
 (function (B)
 {
 	'use strict';
-	const { C, S, LINKS, U, flag, get, post, put, del, raw, esc, $, nf, b64, icon, thumb, recipeThumb, iso, today,
+	const { C, S, links, U, flag, get, post, put, del, raw, esc, $, nf, b64, icon, thumb, recipeThumb, iso, today,
 		quName, topbar, renderView, renderNav, openSheet, closeSheet, toast, actions, confirmDialog, dialog, debounce, viewPhoto } = B;
 
 	// ---------------------------------------------------------------- loading
@@ -71,7 +71,7 @@
 		const ready = all.filter((r) => (fulfilOf(r.id) || {}).need_fulfilled == 1).length;
 		const f = S.ui.recipeFilter || 'all';
 		v.innerHTML = `
-			${topbar('Recipes', LINKS ? `<a class="icon-btn" href="${U('/recipes')}" title="Recipes in Grocy">${icon('external')}</a>` : '')}
+			${topbar('Recipes', links() ? `<a class="icon-btn" href="${U('/recipes')}" title="Recipes in Grocy">${icon('external')}</a>` : '')}
 			<label class="search" style="margin-bottom:10px">${icon('search')}<input id="recipe-q" autocomplete="off" placeholder="Search recipes or ingredients" value="${esc(S.ui.recipeQ || '')}"></label>
 			<div class="scroller" style="margin-bottom:12px">
 				<button class="chip" data-act="recipe-add">${icon('plus')}Add recipe</button>

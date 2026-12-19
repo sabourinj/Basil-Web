@@ -3,7 +3,7 @@
 (function (B)
 {
 	'use strict';
-	const { C, S, PROXIED, STANDALONE, LOGIN, LINKS, U, get, post, put, del, esc, $, icon, groupIcon, topbar, renderView, renderNav, openSheet, closeSheet, toast, actions,
+	const { C, S, PROXIED, STANDALONE, LOGIN, links, U, get, post, put, del, esc, $, icon, groupIcon, topbar, renderView, renderNav, openSheet, closeSheet, toast, actions,
 		prefs, setPref, aiReady, loc, sound, buzz, dialog, confirmDialog, pickDialog, loadStock, refresh, ufv } = B;
 
 	const LOOKUPS = [
@@ -64,10 +64,23 @@
 			${row({ act: 'set-loc', id: '', icon: 'plus', label: 'Add location' })}
 			<div class="set-sub">Product groups in Grocy</div>
 			${S.data.groups.map((g) => row({ act: 'set-group', id: g.id, iconHtml: groupIcon(g.name), label: g.name, sub: 'Due dates: ' + (STRATEGIES[ufv(g, 'expiration_strategy') || 'ai_estimate'] || ufv(g, 'expiration_strategy')) })).join('')}
-			${row({ act: 'set-group', id: '', icon: 'plus', label: 'Add product group' })}`;
+			${row({ act: 'set-group', id: '', icon: 'plus', label: 'Add product group' })}
+			<div class="set-sub">Quantity units in Grocy</div>
+			${units().map((q) => row({ act: 'set-qu', id: q.id, icon: 'box', label: q.name, sub: q.name_plural && q.name_plural !== q.name ? 'Plural: ' + q.name_plural : '' })).join('')}
+			${row({ act: 'set-qu', id: '', icon: 'plus', label: 'Add unit' })}
+			<div class="set-sub">Unit conversions</div>
+			${S.data.conversions.filter((c) => !c.product_id).map((c) => row({ act: 'set-conv', id: c.id, icon: 'swap', label: convText(c), sub: 'Every product' })).join('')}
+			${S.data.conversions.filter((c) => c.product_id).length ? `<p class="faint" style="margin:2px 4px 6px">${S.data.conversions.filter((c) => c.product_id).length} more for single products are in their Edit product.</p>` : ''}
+			${row({ act: 'set-conv', id: '', icon: 'plus', label: 'Add conversion', sub: 'Like 1 pack = 6 cans' })}`;
 		out.shop = `
 			<div class="section-label">Shop</div>
-			${row({ act: 'set-due-soon', icon: 'timer', label: 'Due soon', value: `${C.dueSoonDays} day${C.dueSoonDays == 1 ? '' : 's'}`, sub: 'What Shop, Stock and meal ideas count as due soon. Shared with Grocy.' })}`;
+			${row({ act: 'set-due-soon', icon: 'timer', label: 'Due soon', value: `${C.dueSoonDays} day${C.dueSoonDays == 1 ? '' : 's'}`, sub: 'What Shop, Stock and meal ideas count as due soon. Shared with Grocy.' })}
+			${B.flag('SHOPPINGLIST_MULTIPLE_LISTS') || S.data.lists.length > 1 ? `<div class="set-sub">Shopping lists</div>
+			${S.data.lists.map((l) => row({ act: 'set-list', id: l.id, icon: 'cart', label: l.name })).join('')}
+			${row({ act: 'set-list', id: '', icon: 'plus', label: 'Add shopping list' })}` : ''}
+			${B.flag('STOCK_PRICE_TRACKING') ? `<div class="set-sub">Stores</div>
+			${S.data.stores.map((x) => row({ act: 'set-store', id: x.id, icon: 'route', label: x.name, sub: B.stripHtml(x.description || '').trim() })).join('')}
+			${row({ act: 'set-store', id: '', icon: 'plus', label: 'Add store', sub: 'Where you buy things; a product can name its usual store' })}` : ''}`;
 		const choreSoon = parseInt(C.userSettings.chores_due_soon_days || 5, 10);
 		out.chores = `
 			<div class="section-label">Chores</div>
@@ -91,8 +104,8 @@
 			${prefs.ai ? row({ act: 'set-model', icon: 'sparkle', label: 'Gemini model', value: prefs.geminiModel === 'gemini-flash-latest' ? 'Latest Flash (auto)' : prefs.geminiModel }) : ''}
 			${prefs.geminiKey ? row({ act: 'set-ai-remove', icon: 'trash', label: 'Remove Gemini key', sub: '••••' + prefs.geminiKey.slice(-4) }) : C.gemini ? '<p class="faint">The Basil add-on holds the Gemini key.</p>' : ''}`;
 		out.grocy = `
-			<div class="section-label">Grocy</div>
-			${row({ icon: 'db', label: STANDALONE ? (C.serverUrl || 'This server’s Grocy') : PROXIED || LOGIN ? 'Grocy add-on' : 'This Grocy', sub: `User: ${C.userName || '?'}${STANDALONE && C.apiKey ? ' | API key: ••••' + C.apiKey.slice(-4) : ''}` })}
+			<div class="section-label">${C.basilServer ? 'Basil Server' : 'Grocy'}</div>
+			${row({ icon: 'db', label: C.basilServer ? 'Basil Server' : STANDALONE ? (C.serverUrl || 'This server’s Grocy') : PROXIED || LOGIN ? 'Grocy add-on' : 'This Grocy', sub: `User: ${C.userName || '?'}${STANDALONE && C.apiKey ? ' | API key: ••••' + C.apiKey.slice(-4) : ''}` })}
 			${row({ act: 'set-sync', icon: 'refresh', label: 'Sync now' })}
 			${STANDALONE ? row({ act: 'set-disconnect', icon: 'logout', label: 'Disconnect' }) : ''}
 			${LOGIN ? row({ act: 'signout', icon: 'logout', label: 'Sign out' }) : ''}
@@ -212,11 +225,100 @@
 		if (S.route === 'plan') renderView();
 	}
 
+	const units = () => S.data.qus.slice().sort((a, b) => a.name.localeCompare(b.name));
+	const convText = (c) => `1 ${B.quName(c.from_qu_id, 1) || '?'} = ${B.nf.format(parseFloat(c.factor) || 0)} ${B.quName(c.to_qu_id, parseFloat(c.factor)) || '?'}`;
+	const unitSelect = (attr, selected) => `<select ${attr}>${units().map((q) => `<option value="${q.id}" ${q.id == selected ? 'selected' : ''}>${esc(q.name)}</option>`).join('')}</select>`;
+	const dlgButtons = `<div class="dlg-btns"><button class="btn" data-dlg="cancel">Cancel</button><button class="btn primary" data-dlg="ok">Save</button></div>`;
+
+	async function editUnit(id)
+	{
+		const q = id ? S.data.qus.find((x) => x.id == id) : null;
+		const r = await dialog(`
+			<h3>${q ? 'Edit unit' : 'Add unit'}</h3>
+			<div class="field"><label>Name</label><input data-name value="${esc(q ? q.name : '')}" maxlength="100" placeholder="Can"></div>
+			<div class="field"><label>Plural</label><input data-plural value="${esc(q ? q.name_plural || '' : '')}" maxlength="100" placeholder="Cans"></div>
+			<div class="field"><label>Description</label><input data-desc value="${esc(q ? B.stripHtml(q.description || '').trim() : '')}" maxlength="200"></div>
+			${q ? `<button class="btn ghost danger" data-dlg="delete">${icon('trash')}Delete unit</button><p class="faint">Grocy won't delete a unit a product still uses.</p>` : ''}
+			${dlgButtons}`, (box) =>
+		{
+			box._vals = () => ({ name: box.querySelector('[data-name]').value.trim(), plural: box.querySelector('[data-plural]').value.trim(), desc: box.querySelector('[data-desc]').value.trim() });
+			setTimeout(() => box.querySelector('[data-name]').focus(), 50);
+			S.ui.dlgBox = box;
+		});
+		const v = S.ui.dlgBox._vals();
+		const body = { name: v.name, name_plural: v.plural || v.name };
+		if (v.desc !== (q ? B.stripHtml(q.description || '').trim() : '')) body.description = v.desc;
+		await saveRow(r, 'quantity_units', id, body, v.name || (q && q.name));
+	}
+
+	// A conversion for every product, or for one (productId) when opened from its Edit product
+	async function editConversion(id, productId)
+	{
+		const c = id ? S.data.conversions.find((x) => x.id == id) : null;
+		const pid = c ? c.product_id : productId || null;
+		const p = pid ? S.data.productsById.get(String(pid)) : null;
+		if (!units().length) return toast('Add a quantity unit first.', { error: true });
+		const r = await dialog(`
+			<h3>${c ? 'Edit conversion' : 'Add conversion'}</h3>
+			<p class="faint" style="margin-top:-4px">${p ? 'Only for ' + esc(p.name) : 'For every product that uses these units'}</p>
+			<div class="field"><label>1 of this unit</label>${unitSelect('data-from', c ? c.from_qu_id : p ? p.qu_id_purchase || p.qu_id_stock : '')}</div>
+			<div class="field"><label>is this many</label><input data-factor type="number" min="0" step="any" inputmode="decimal" value="${c ? esc(c.factor) : ''}" placeholder="6"></div>
+			<div class="field"><label>of this unit</label>${unitSelect('data-to', c ? c.to_qu_id : p ? p.qu_id_stock : '')}</div>
+			${c ? `<button class="btn ghost danger" data-dlg="delete">${icon('trash')}Delete conversion</button>` : ''}
+			${dlgButtons}`, (box) =>
+		{
+			box._vals = () => ({ from: box.querySelector('[data-from]').value, to: box.querySelector('[data-to]').value, factor: parseFloat(box.querySelector('[data-factor]').value) });
+			S.ui.dlgBox = box;
+		});
+		const v = S.ui.dlgBox._vals();
+		if (r === 'ok' && (v.from === v.to || !(v.factor > 0))) { toast(v.from === v.to ? 'Pick two different units.' : 'Give how many, above 0.', { error: true }); return null; }
+		const body = { from_qu_id: parseInt(v.from, 10), to_qu_id: parseInt(v.to, 10), factor: v.factor, product_id: pid ? parseInt(pid, 10) : null };
+		return saveRow(r, 'quantity_unit_conversions', id, body, c ? convText(c) : convText(body));
+	}
+
+	async function editList(id)
+	{
+		const l = id ? S.data.lists.find((x) => x.id == id) : null;
+		const r = await dialog(`
+			<h3>${l ? 'Rename shopping list' : 'Add shopping list'}</h3>
+			<div class="field"><label>Name</label><input data-name value="${esc(l ? l.name : '')}" maxlength="100" placeholder="Costco run"></div>
+			${l && l.id != 1 ? `<button class="btn ghost danger" data-dlg="delete">${icon('trash')}Delete list</button><p class="faint">Its items are deleted with it.</p>` : ''}
+			${dlgButtons}`, (box) =>
+		{
+			box._name = () => box.querySelector('[data-name]').value.trim();
+			setTimeout(() => box.querySelector('[data-name]').focus(), 50);
+			S.ui.dlgBox = box;
+		});
+		const name = S.ui.dlgBox._name();
+		const newId = await saveRow(r, 'shopping_lists', id, { name }, name || (l && l.name));
+		if (r === 'delete' && newId && S.ui.listId == id) S.ui.listId = 1;
+	}
+
+	async function editStore(id)
+	{
+		const x = id ? S.data.stores.find((s) => s.id == id) : null;
+		const r = await dialog(`
+			<h3>${x ? 'Edit store' : 'Add store'}</h3>
+			<div class="field"><label>Name</label><input data-name value="${esc(x ? x.name : '')}" maxlength="100" placeholder="Costco"></div>
+			<div class="field"><label>Description</label><input data-desc value="${esc(x ? B.stripHtml(x.description || '').trim() : '')}" maxlength="200"></div>
+			${x ? `<button class="btn ghost danger" data-dlg="delete">${icon('trash')}Delete store</button><p class="faint">Products that name it as their store are left without one.</p>` : ''}
+			${dlgButtons}`, (box) =>
+		{
+			box._vals = () => ({ name: box.querySelector('[data-name]').value.trim(), desc: box.querySelector('[data-desc]').value.trim() });
+			setTimeout(() => box.querySelector('[data-name]').focus(), 50);
+			S.ui.dlgBox = box;
+		});
+		const v = S.ui.dlgBox._vals();
+		const body = { name: v.name };
+		if (v.desc !== (x ? B.stripHtml(x.description || '').trim() : '')) body.description = v.desc;
+		await saveRow(r, 'shopping_locations', id, body, v.name || (x && x.name));
+	}
+
 	// Saves, adds or deletes a row of one of Grocy's lists; resolves the row's id
 	async function saveRow(r, entity, id, body, name)
 	{
 		if (r !== 'ok' && r !== 'delete') return null;
-		if (r === 'ok' && !body.name) { toast('Give it a name.', { error: true }); return null; }
+		if (r === 'ok' && 'name' in body && !body.name) { toast('Give it a name.', { error: true }); return null; }
 		let out = id;
 		try
 		{
@@ -225,6 +327,7 @@
 				if (!await confirmDialog({ title: `Delete ${name}?`, ok: 'Delete', danger: true })) return null;
 				await del(`/objects/${entity}/${id}`);
 				toast(`Deleted ${name}`);
+				out = id;
 			}
 			else if (id)
 			{
@@ -243,7 +346,7 @@
 			toast(e.message || 'Grocy refused the change', { error: true });
 			return null;
 		}
-		await Promise.all([loadStock().catch(() => {}), B.loadPlan ? B.loadPlan().catch(() => {}) : null]);
+		await Promise.all([loadStock().catch(() => {}), B.loadPlan ? B.loadPlan().catch(() => {}) : null, entity === 'shopping_lists' ? B.loadShop().catch(() => {}) : null]);
 		draw();
 		renderView();
 		return out;
@@ -302,14 +405,14 @@
 			<div class="more-grid" style="margin-bottom:28px">
 				<button class="card clickable" data-act="settings"><span class="ico">${icon('settings')}</span><span>Settings<small>This device, meals, locations, Gemini</small></span></button>
 			</div>
-			${LINKS ? `<div class="section-label">In Grocy</div><div class="more-grid">
+			${links() ? `<div class="section-label">In Grocy</div><div class="more-grid">
 				${CLASSIC.map((n) => `<a class="card clickable" href="${U(n.href)}"><span class="ico">${icon(n.icon)}</span><span>${esc(n.label)}<small>${esc(n.sub)}</small></span></a>`).join('')}
-			</div>` : `<div class="card more-note">${icon('external')}<span>Recipes, chores, master data and Grocy's settings are in Grocy itself: open it from Home Assistant's sidebar.<small>To link to Grocy from here, give the Basil add-on Grocy's direct address (its "Link to Grocy" option).</small></span></div>`}
+			</div>` : C.basilServer ? '' : `<div class="card more-note">${icon('external')}<span>Recipes, chores, master data and Grocy's settings are in Grocy itself: open it from Home Assistant's sidebar.<small>To link to Grocy from here, give the Basil add-on Grocy's direct address (its "Link to Grocy" option).</small></span></div>`}
 			<div class="section-label" style="margin-top:28px">Account</div>
 			<div class="more-grid">
-				${LINKS
+				${links()
 					? `<a class="card clickable" href="${U('/usersettings')}"><span class="ico">${icon('user')}</span><span>${esc(C.userName || 'User')}<small>User settings</small></span></a>`
-					: `<div class="card more-user"><span class="ico">${icon('user')}</span><span>${esc(C.userName || 'User')}<small>Signed in to Grocy</small></span></div>`}
+					: `<div class="card more-user"><span class="ico">${icon('user')}</span><span>${esc(C.userName || 'User')}<small>Signed in to ${C.basilServer ? 'Basil Server' : 'Grocy'}</small></span></div>`}
 				${STANDALONE
 					? `<button class="card clickable" data-act="set-disconnect"><span class="ico">${icon('logout')}</span><span>Disconnect<small>${esc(C.serverUrl || 'Forget the API key')}</small></span></button>`
 					: LOGIN ? `<button class="card clickable" data-act="signout"><span class="ico">${icon('logout')}</span><span>Sign out<small>End this session</small></span></button>`
@@ -392,6 +495,10 @@
 		},
 		'set-loc': (el) => editLocation(el.dataset.id),
 		'set-group': (el) => editGroup(el.dataset.id),
+		'set-qu': (el) => editUnit(el.dataset.id),
+		'set-conv': (el) => editConversion(el.dataset.id),
+		'set-list': (el) => editList(el.dataset.id),
+		'set-store': (el) => editStore(el.dataset.id),
 		'set-section': (el) => editSection(el.dataset.id),
 		'set-section-move': (el) => moveSection(el.dataset.id, parseInt(el.dataset.n, 10)),
 		'set-ai': () => aiSetup(),
@@ -426,5 +533,5 @@
 		if (em) em.textContent = v > 10 ? 'Forever' : v + ' s';
 	});
 
-	Object.assign(B, { openSettings, renderMore });
+	Object.assign(B, { openSettings, renderMore, editConversion });
 })(window.Basil);

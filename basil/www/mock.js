@@ -34,6 +34,8 @@
 	];
 	// Olive oil is kept by the bottle and measured by the tablespoon in recipes
 	const quantity_unit_conversions_resolved = [{ id: 1, product_id: 21, from_qu_id: 3, to_qu_id: 7, factor: 33 }];
+	const quantity_unit_conversions = [{ id: 1, product_id: 21, from_qu_id: 3, to_qu_id: 7, factor: 33 }, { id: 2, product_id: null, from_qu_id: 2, to_qu_id: 4, factor: 6 }];
+	const shopping_locations = [{ id: 1, name: 'Costco', description: '' }, { id: 2, name: 'Corner market', description: '' }];
 
 	// [id, name, emoji, group, location, qu, min stock, default due days, due_type, barcode]
 	const P = [
@@ -67,7 +69,11 @@
 	];
 	const products = P.map(([id, name, emoji, g, l, q, min, due, dueType]) => ({
 		id, name, _emoji: emoji, product_group_id: g, location_id: l, qu_id_stock: q, qu_id_purchase: q,
-		min_stock_amount: min, default_best_before_days: due, due_type: dueType, active: 1, picture_file_name: null, description: ''
+		min_stock_amount: min, default_best_before_days: due, due_type: dueType, active: 1, picture_file_name: null, description: '',
+		qu_id_consume: q, qu_id_price: q, shopping_location_id: null, default_consume_location_id: null, parent_product_id: null, calories: null,
+		quick_consume_amount: 1, quick_open_amount: 1, enable_tare_weight_handling: 0, tare_weight: 0, move_on_open: 0, treat_opened_as_out_of_stock: 1,
+		cumulate_min_stock_amount_with_sub_products: 0, not_check_stock_fulfillment_for_recipes: 0, disable_open: 0, no_own_stock: 0, hide_on_stock_overview: 0,
+		default_stock_label_type: 0, auto_reprint_stock_label: 0
 	}));
 	
 	// Stock entries: [product, amount, due in days (null = never), location, opened]
@@ -465,7 +471,7 @@
 	}
 
 	const tables = {
-		locations, product_groups, quantity_units, shopping_lists, recipes, recipes_pos, quantity_unit_conversions_resolved, meal_plan_sections, products, product_barcodes, userfields,
+		locations, product_groups, quantity_units, quantity_unit_conversions, shopping_locations, shopping_lists, recipes, recipes_pos, quantity_unit_conversions_resolved, meal_plan_sections, products, product_barcodes, userfields,
 		get recipes_pos_resolved() { return resolvedPositions(); },
 		chores, chores_log, users, userentities, userobjects,
 		get stock() { return entries; },

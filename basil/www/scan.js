@@ -3,7 +3,7 @@
 (function (B)
 {
 	'use strict';
-	const { C, S, LINKS, U, NEVER, get, post, put, del, esc, $, nf, icon, thumb, iso, parseDay, today, addDays, fmtDay, loc, grp, qu, quName, amountText,
+	const { C, S, links, U, NEVER, get, post, put, del, esc, $, nf, icon, thumb, iso, parseDay, today, addDays, fmtDay, loc, grp, qu, quName, amountText,
 		loadStock, refresh, topbar, renderView, renderNav, openSheet, closeSheet, toast, actions, flutter, prefs, aiReady, truthy, flagged, labels,
 		printEntry, printProduct, sound, buzz, dialog, confirmDialog, pickDialog, numberDialog, dateDialog, choosePhoto, setProductPicture, realDate, putEntry } = B;
 
@@ -185,7 +185,7 @@
 		}
 		if (r.error)
 		{
-			return `<div class="card result err">${icon('alert')}<div class="body"><div class="title">${esc(r.error).replace(/\n/g, '<br>')}</div>${r.code ? `<div class="faint">${esc(r.code)}</div>` : ''}${r.unknown && LINKS ? `<a class="muted" href="${U('/purchase?barcode=' + encodeURIComponent(r.code))}">Create it in Grocy →</a>` : ''}</div>${close}</div>`;
+			return `<div class="card result err">${icon('alert')}<div class="body"><div class="title">${esc(r.error).replace(/\n/g, '<br>')}</div>${r.code ? `<div class="faint">${esc(r.code)}</div>` : ''}${r.unknown && links() ? `<a class="muted" href="${U('/purchase?barcode=' + encodeURIComponent(r.code))}">Create it in Grocy →</a>` : ''}</div>${close}</div>`;
 		}
 		if (r.linking)
 		{

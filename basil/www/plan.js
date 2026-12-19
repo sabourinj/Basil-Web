@@ -3,7 +3,7 @@
 (function (B)
 {
 	'use strict';
-	const { C, S, LINKS, U, get, post, put, del, esc, $, nf, b64, icon, thumb, recipeThumb, imgTag, iso, parseDay, today, addDays, daysUntil, fmtDay,
+	const { C, S, links, U, get, post, put, del, esc, $, nf, b64, icon, thumb, recipeThumb, imgTag, iso, parseDay, today, addDays, daysUntil, fmtDay,
 		amountText, quName, topbar, renderView, openSheet, closeSheet, toast, actions, prefs, confirmDialog, dialog, viewPhoto, flagged, ufv, aiReady } = B;
 
 	// ---------------------------------------------------------------- loading
@@ -353,7 +353,7 @@
 		}).join('');
 
 		v.innerHTML = `
-			${topbar('Plan', (B.pageOf('recipes') ? `<a class="icon-btn" href="#/recipes" title="Recipes">${icon('book')}</a>` : '') + (LINKS ? `<a class="icon-btn" href="${U('/mealplan')}" title="Edit the meal plan in Grocy">${icon('external')}</a>` : ''))}
+			${topbar('Plan', (B.pageOf('recipes') ? `<a class="icon-btn" href="#/recipes" title="Recipes">${icon('book')}</a>` : '') + (links() ? `<a class="icon-btn" href="${U('/mealplan')}" title="Edit the meal plan in Grocy">${icon('external')}</a>` : ''))}
 			<div class="week-nav" id="week-nav">
 				<button class="icon-btn" data-act="week" data-id="-1" title="Previous ${nDays}">${icon('chevL')}</button>
 				<button class="label" data-act="week-today" ${off ? '' : 'disabled'}><b>${esc(titleText)}</b><span>${esc(range)}${off ? ' · tap for today' : ''}</span></button>

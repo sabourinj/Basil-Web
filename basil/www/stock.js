@@ -2,10 +2,10 @@
 (function (B)
 {
 	'use strict';
-	const { C, S, LINKS, U, NEVER, get, post, put, del, esc, $, nf, byName, debounce, icon, groupIcon, thumb, iso, parseDay, today, addDays, daysUntil, fmtDay,
+	const { C, S, links, U, NEVER, get, post, put, del, esc, $, nf, byName, debounce, icon, groupIcon, thumb, iso, parseDay, today, addDays, daysUntil, fmtDay,
 		loc, grp, qu, amountText, loadStock, refresh, dueInfo, productRows, matchesQuery, realDate, stripHtml, putEntry, topbar, renderView,
 		openSheet, closeSheet, toast, actions, prefs, setPref, labels, printEntry, printProduct, confirmDialog, pickDialog, dialog, dateDialog,
-		productPictureUrl, viewPhoto, choosePhoto, setProductPicture, qrSvg, buzz } = B;
+		productPictureUrl, viewPhoto, choosePhoto, setProductPicture, qrSvg, buzz, flag } = B;
 
 	const SORTS = [
 		{ id: 'smart', label: 'Needs attention' },
@@ -355,7 +355,7 @@
 			${parentLine}
 			<div class="action-grid" style="margin-top:14px">
 				<button class="btn" data-act="p-edit" data-id="${p.id}">${icon('pencil')}Edit product</button>
-				${LINKS ? `<a class="btn" href="${U('/stockentries?product=' + p.id)}">${icon('journal')}Stock entries</a>` : ''}
+				${links() ? `<a class="btn" href="${U('/stockentries?product=' + p.id)}">${icon('journal')}Stock entries</a>` : ''}
 			</div>`;
 	}
 
@@ -625,6 +625,70 @@
 		return text.split('\n').map((l) => (l.trim() ? `<p>${l.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</p>` : '<p><br></p>')).join('');
 	}
 
+	// Grocy's less used product settings, behind More settings in Edit product: [key, label, help]
+	const MORE_SWITCHES = [
+		['move_on_open', 'Move when opened', 'Opening moves it to its consume location'],
+		['treat_opened_as_out_of_stock', 'Opened counts as used up', 'For the low alert, an opened one doesn’t count'],
+		['cumulate_min_stock_amount_with_sub_products', 'Sub-products count toward the low alert', 'For a parent product'],
+		['not_check_stock_fulfillment_for_recipes', 'Don’t check stock for recipes', 'Recipes treat it as always there, like salt'],
+		['disable_open', 'Can’t be opened', 'Hides Open for it'],
+		['no_own_stock', 'No stock of its own', 'A parent that only gathers its sub-products'],
+		['hide_on_stock_overview', 'Hide on Stock', 'Grocy’s stock overview leaves it out'],
+		['active', 'Active', 'Inactive products are hidden everywhere']
+	];
+	const LABEL_TYPES = { 0: 'No label', 1: 'One label', 2: 'A label per unit' };
+
+	function moreFields(p)
+	{
+		const has = (k) => k in p;
+		const unitSel = (k, label) => (has(k) ? `<div class="field"><label>${label}</label><select data-x="${k}" data-kind="id">${S.data.qus.slice().sort(byName).map((q) => `<option value="${q.id}" ${q.id == p[k] ? 'selected' : ''}>${esc(q.name)}</option>`).join('')}</select></div>` : '');
+		const pick = (k, label, rows, none) => (has(k) ? `<div class="field"><label>${label}</label><select data-x="${k}" data-kind="id"><option value="">${none}</option>${rows.map((r) => `<option value="${r.id}" ${r.id == p[k] ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></div>` : '');
+		const num = (k, label) => (has(k) ? `<div class="field"><label>${label}</label><input type="number" min="0" step="any" inputmode="decimal" data-x="${k}" data-kind="num" value="${p[k] == null ? '' : esc(p[k])}"></div>` : '');
+		const sw = ([k, label, help]) => (has(k) ? `<label class="switch"><input type="checkbox" data-x="${k}" data-kind="bool" ${p[k] == 1 ? 'checked' : ''}><span>${label}<small>${help}</small></span></label>` : '');
+		const parents = S.data.products.filter((x) => x.id != p.id && !x.parent_product_id);
+		return `
+			<details class="more-fields">
+				<summary>${icon('chevD')}More settings</summary>
+				<label class="dlg-label">Units</label>
+				<div class="field-grid">${unitSel('qu_id_stock', 'Kept in')}${unitSel('qu_id_purchase', 'Bought in')}${unitSel('qu_id_consume', 'Used in')}${unitSel('qu_id_price', 'Priced per')}</div>
+				<div class="set-sub">Unit conversions for ${esc(p.name)}</div>
+				<div data-convs>${convRows(p.id)}</div>
+				<button type="button" class="chip" data-act="edit-conv" data-product="${p.id}">${icon('plus')}Add conversion</button>
+				<label class="dlg-label">Where</label>
+				<div class="field-grid">
+					${pick('default_consume_location_id', 'Use from first', S.data.locations, 'Its default location')}
+					${flag('STOCK_PRICE_TRACKING') ? pick('shopping_location_id', 'Usual store', S.data.stores, 'None') : ''}
+				</div>
+				${pick('parent_product_id', 'Parent product', parents, 'None')}
+				<label class="dlg-label">Amounts</label>
+				<div class="field-grid">${num('quick_consume_amount', 'Quick use amount')}${num('quick_open_amount', 'Quick open amount')}${num('calories', 'Calories per unit')}</div>
+				${has('enable_tare_weight_handling') ? `${sw(['enable_tare_weight_handling', 'Weigh it in its container', 'Amounts are the scale reading, less the container’s weight'])}
+				<div class="field-grid">${num('tare_weight', 'Container weight')}</div>` : ''}
+				<label class="dlg-label">Behaviour</label>
+				${MORE_SWITCHES.map(sw).join('')}
+				${flag('LABEL_PRINTER') && has('default_stock_label_type') ? `<label class="dlg-label">Labels</label>
+				<div class="field"><label>When it’s bought</label><select data-x="default_stock_label_type" data-kind="int">${Object.entries(LABEL_TYPES).map(([k, v]) => `<option value="${k}" ${k == p.default_stock_label_type ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
+				${sw(['auto_reprint_stock_label', 'Reprint when it changes', 'A new label when it’s opened, frozen or thawed'])}` : ''}
+			</details>`;
+	}
+
+	function convRows(productId)
+	{
+		const convs = S.data.conversions.filter((c) => c.product_id == productId);
+		return convs.map((c) => `<button type="button" class="set-row" data-act="edit-conv" data-id="${c.id}"><span class="ico">${icon('swap')}</span><span><b>1 ${esc(B.quName(c.from_qu_id, 1))} = ${nf.format(parseFloat(c.factor) || 0)} ${esc(B.quName(c.to_qu_id, parseFloat(c.factor)))}</b></span></button>`).join('')
+			|| '<p class="faint" style="margin:2px 4px 8px">None of its own. Conversions for every product still apply.</p>';
+	}
+
+	async function editConv(el)
+	{
+		const sheet = $('.sheet.open');
+		const pid = sheet && sheet.dataset.product;
+		if (!B.editConversion || !pid) return;
+		await B.editConversion(el.dataset.id || null, pid);
+		const box = sheet.querySelector('[data-convs]');
+		if (box) box.innerHTML = convRows(pid);
+	}
+
 	function openEdit(id)
 	{
 		const p = S.data.productsById.get(String(id));
@@ -634,7 +698,7 @@
 			min: parseFloat(p.min_stock_amount) || 0, due_type: p.due_type == 2 ? 2 : 1,
 			days: parseInt(p.default_best_before_days, 10) || 0, open: parseInt(p.default_best_before_days_after_open, 10) || 0,
 			freeze: parseInt(p.default_best_before_days_after_freezing, 10) || 0, thaw: parseInt(p.default_best_before_days_after_thawing, 10) || 0,
-			noFreeze: p.should_not_be_frozen == 1, notes: htmlToText(p.description)
+			noFreeze: p.should_not_be_frozen == 1, notes: htmlToText(p.description), x: {}
 		};
 		const dayField = (k, label) => `<div class="field"><label>${label}</label><input type="number" min="0" inputmode="numeric" data-f="${k}" value="${st[k] || ''}" placeholder="0 (off)"></div>`;
 		const sheet = openSheet(`
@@ -667,6 +731,7 @@
 				</div>
 				<label class="switch"><input type="checkbox" data-f="noFreeze" ${st.noFreeze ? 'checked' : ''}><span>Don’t freeze</span></label>
 				<div class="field"><label>Notes</label><textarea data-f="notes" rows="3">${esc(st.notes)}</textarea></div>
+				${moreFields(p)}
 				<div class="dlg-btns"><button type="button" class="btn" data-act="close-sheet">Cancel</button><button type="button" class="btn primary" data-act="edit-save" data-id="${p.id}">Save changes</button></div>
 			</form>`);
 		sheet.dataset.product = id;
@@ -687,8 +752,18 @@
 				sheet.querySelector('[data-out="min"]').textContent = nf.format(st.min);
 			}
 		});
+		// More settings: only what was changed is sent
+		const more = (e) =>
+		{
+			const k = e.target.dataset.x;
+			if (!k) return;
+			const kind = e.target.dataset.kind, v = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
+			st.x[k] = kind === 'bool' ? (v ? 1 : 0) : kind === 'id' ? (v ? parseInt(v, 10) : null) : kind === 'int' ? parseInt(v, 10) || 0 : v === '' ? null : parseFloat(v);
+		};
+		sheet.addEventListener('change', more);
 		sheet.addEventListener('input', (e) =>
 		{
+			more(e);
 			const f = e.target.dataset.f;
 			if (!f) return;
 			if (f === 'never')
@@ -718,6 +793,7 @@
 			default_best_before_days: st.days, default_best_before_days_after_open: st.open, default_best_before_days_after_freezing: st.freeze,
 			default_best_before_days_after_thawing: st.thaw, due_type: st.due_type, should_not_be_frozen: st.noFreeze ? 1 : 0
 		};
+		Object.assign(body, st.x);
 		// Untouched notes keep Grocy's own formatting
 		if (st.notes.trim() === htmlToText(p.description)) delete body.description;
 		try
@@ -826,6 +902,7 @@
 		batch: (el) => editBatch(parseInt(el.dataset.i, 10)),
 		'edit-save': (el) => saveEdit(el.dataset.id),
 		'edit-delete': (el) => deleteProduct(el.dataset.id),
+		'edit-conv': (el) => editConv(el),
 		'edit-photo': (el) => editPhoto(el.dataset.id, !!el.dataset.capture),
 		'close-sheet': () => closeSheet()
 	});

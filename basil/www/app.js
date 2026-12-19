@@ -92,10 +92,12 @@
 	// Whether Basil can link to Grocy's own pages. Behind Home Assistant ingress it can only
 	// when the add-on was given Grocy's direct address; those links open in a new tab.
 	const LINKS = PROXIED || LOGIN || (STANDALONE && C.apiBase) ? !!BASE : true;
+	// Basil Server has Grocy's API but not its web pages, so there is nothing to link to there
+	const links = () => LINKS && !C.basilServer;
 	const flag = (name) => C.featureFlags['GROCY_FEATURE_FLAG_' + name] !== false;
 	C.dueSoonDays = parseInt(C.userSettings.stock_due_soon_days || 5, 10);
 	const NEVER = '2999-12-31';
-	const VERSION = '0.5.4';
+	const VERSION = '0.5.5';
 
 	// ---------------------------------------------------------------- this device's settings
 	// Kept in this browser, like the Android app keeps them on the device
@@ -782,7 +784,7 @@
 		route: 'stock',
 		loaded: false,
 		data: {
-			products: [], productsById: new Map(), stock: [], stockById: new Map(), locations: [], groups: [], qus: [],
+			products: [], productsById: new Map(), stock: [], stockById: new Map(), locations: [], groups: [], qus: [], conversions: [], stores: [],
 			entries: [], entriesByProduct: new Map(), barcodes: [], barcodesByProduct: new Map(),
 			rows: [], rowsById: new Map(), missing: [], missingById: new Map(),
 			lists: [], shopping: [], mealplan: [], recipes: [], sections: [], fulfillment: []
@@ -871,14 +873,16 @@
 
 	async function loadStock()
 	{
-		const [products, locations, groups, qus, stock, entries, barcodes] = await Promise.all([
+		const [products, locations, groups, qus, stock, entries, barcodes, conversions, stores] = await Promise.all([
 			get('/objects/products?query[]=active=1&order=name:asc'),
 			get('/objects/locations?query[]=active=1&order=name:asc'),
 			get('/objects/product_groups?query[]=active=1&order=name:asc'),
 			get('/objects/quantity_units'),
 			get('/stock'),
 			get('/objects/stock'),
-			get('/objects/product_barcodes')
+			get('/objects/product_barcodes'),
+			get('/objects/quantity_unit_conversions').catch(() => []),
+			get('/objects/shopping_locations?order=name:asc').catch(() => [])
 		]);
 		const d = S.data;
 		d.products = products.sort(byName);
@@ -886,6 +890,8 @@
 		d.locations = locations.sort(byName);
 		d.groups = groups.sort(byName);
 		d.qus = qus;
+		d.conversions = conversions;
+		d.stores = stores.sort(byName);
 		d.stock = stock;
 		d.stockById = new Map(stock.map((s) => [String(s.product_id), s]));
 		d.entries = entries;
@@ -1204,10 +1210,10 @@
 			${NAV.filter((n) => n.id !== 'more').map((n) => `<a class="nav-item ${S.route === n.id ? 'active' : ''}" href="#/${n.id}">${navIcon(n.icon, S.route === n.id)}<span>${n.label}</span>${n.id === 'shop' && badge ? `<span class="count">${badge}</span>` : ''}${n.id === 'plan' && S.ui.planNews ? NEWS : ''}</a>`).join('')}
 			${pageList().filter((p) => p.menu !== false).length ? `<div class="nav-sep"></div>
 			${pageList().filter((p) => p.menu !== false).map((p) => `<a class="nav-item ${S.route === p.id ? 'active' : ''}" href="#/${esc(p.id)}">${navIcon(p.icon, S.route === p.id)}<span>${esc(p.label)}</span>${p.count && p.count() ? `<span class="count">${p.count()}</span>` : ''}</a>`).join('')}` : ''}
-			${LINKS ? `<div class="nav-label">In Grocy</div>
+			${links() ? `<div class="nav-label">In Grocy</div>
 			${CLASSIC.slice(0, -1).map((n) => `<a class="nav-item" href="${U(n.href)}">${icon(n.icon)}<span>${n.label}</span></a>`).join('')}` : ''}
 			<div class="spacer"></div>
-			${LINKS ? `<a class="nav-item" href="${U(CLASSIC[CLASSIC.length - 1].href)}">${icon('external')}<span>Open Grocy</span></a>` : ''}
+			${links() ? `<a class="nav-item" href="${U(CLASSIC[CLASSIC.length - 1].href)}">${icon('external')}<span>Open Grocy</span></a>` : ''}
 			${STANDALONE ? `<button class="nav-item" data-act="set-disconnect">${icon('logout')}<span>Disconnect</span></button>` : ''}
 			${LOGIN ? `<button class="nav-item" data-act="signout">${icon('logout')}<span>Sign out</span></button>` : ''}`;
 		bar.style.gridTemplateColumns = `repeat(${NAV.length}, 1fr)`;
@@ -1352,7 +1358,7 @@
 	});
 
 	Object.assign(B, {
-		C, S, ASSETS, API: () => API, PROXIED, STANDALONE, LOGIN, LINKS, U, flag, NEVER, api, get, post, put, del, on, emit,
+		C, S, ASSETS, API: () => API, PROXIED, STANDALONE, LOGIN, LINKS, links, U, flag, NEVER, api, get, post, put, del, on, emit,
 		esc, $, b64, nf, byName, debounce, icon, groupIcon, ICONS, brandMark, flutter, hue, imgTag, hydrateImages, thumb, recipeThumb,
 		iso, parseDay, today, addDays, daysUntil, fmtDay, loc, grp, qu, quName, amountText,
 		loadStock, loadShop, refresh, dueInfo, productRows, makeRow, matchesQuery, realDate, stripHtml, putEntry, isParent,
@@ -1368,7 +1374,8 @@
 	// Standalone: read what the Blade page would have injected from the API instead
 	async function loadRemoteConfig()
 	{
-		const [config, settings, user] = await Promise.all([get('/system/config'), get('/user/settings'), get('/user').catch(() => null)]);
+		const [config, settings, user, info] = await Promise.all([get('/system/config'), get('/user/settings'), get('/user').catch(() => null), get('/system/info').catch(() => null)]);
+		C.basilServer = !!(info && info.server && info.server.name === 'basil-server');
 		C.featureFlags = {};
 		for (const k of Object.keys(config))
 		{

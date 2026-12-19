@@ -4106,3 +4106,42 @@ button.ingredient:hover {
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
+
+/* Edit product: Grocy's less used settings, folded away under More settings */
+.more-fields {
+	margin: 6px 0 14px;
+	border-top: 1px solid var(--border);
+	padding-top: 6px;
+}
+
+.more-fields > summary {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 10px 2px;
+	font-weight: 700;
+	cursor: pointer;
+	list-style: none;
+	color: var(--text-2);
+}
+
+.more-fields > summary::-webkit-details-marker {
+	display: none;
+}
+
+.more-fields > summary svg {
+	transition: transform 0.15s;
+	transform: rotate(-90deg);
+}
+
+.more-fields[open] > summary svg {
+	transform: none;
+}
+
+.more-fields .set-sub {
+	margin-left: 2px;
+}
+
+.more-fields .chip[data-act="edit-conv"] {
+	margin: 2px 0 8px;
+}

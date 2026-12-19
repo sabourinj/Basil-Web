@@ -3,7 +3,7 @@
 (function (B)
 {
 	'use strict';
-	const { C, S, LINKS, U, esc, $, nf, icon, recipeThumb, iso, parseDay, today, addDays, daysUntil, fmtDay, quName, renderView, renderNav,
+	const { C, S, links, U, esc, $, nf, icon, recipeThumb, iso, parseDay, today, addDays, daysUntil, fmtDay, quName, renderView, renderNav,
 		openSheet, closeSheet, toast, actions, aiReady, flagged } = B;
 
 	const MEALS = ['Breakfast', 'Lunch', 'Dinner', 'Snack', 'Dessert'];
@@ -29,7 +29,7 @@
 				{
 					const r = recipe(f.recipe_id);
 					const inner = `${recipeThumb(r, 'sm')}<div><div class="title">${esc(r.name)}</div><div class="muted">${f.due_score > 0 ? 'Uses things due soon' : 'All ingredients in stock'}</div></div>`;
-					return LINKS ? `<a class="card meal clickable" href="${U('/recipes?recipe=' + r.id)}">${inner}</a>` : `<div class="card meal">${inner}</div>`;
+					return links() ? `<a class="card meal clickable" href="${U('/recipes?recipe=' + r.id)}">${inner}</a>` : `<div class="card meal">${inner}</div>`;
 				}).join('')}</div>` : ''}` : ''}
 			</div>`;
 	}
