@@ -25,8 +25,17 @@
 	function openSettings()
 	{
 		S.ui.settingsAll = !firstFor(S.route);
+		S.ui.settingsQ = '';
 		const sheet = openSheet('');
 		sheet.classList.add('settings');
+		// Search filters what's drawn, as you type; the first letter brings in every section
+		sheet.addEventListener('input', (e) =>
+		{
+			if (e.target.id !== 'settings-q') return;
+			S.ui.settingsQ = e.target.value;
+			if (S.ui.settingsQ.trim() && !S.ui.settingsAll) { S.ui.settingsAll = true; draw(); }
+			else filterSettings();
+		});
 		draw();
 		if (!S.data.sections.length && B.loadPlan) B.loadPlan().then(draw).catch(() => {});
 	}
@@ -79,7 +88,7 @@
 			${S.data.lists.map((l) => row({ act: 'set-list', id: l.id, icon: 'cart', label: l.name })).join('')}
 			${row({ act: 'set-list', id: '', icon: 'plus', label: 'Add shopping list' })}` : ''}
 			${B.flag('STOCK_PRICE_TRACKING') ? `<div class="set-sub">Stores</div>
-			${S.data.stores.map((x) => row({ act: 'set-store', id: x.id, icon: 'route', label: x.name, sub: B.stripHtml(x.description || '').trim() })).join('')}
+			${S.data.stores.map((x) => row({ act: 'set-store', id: x.id, icon: 'takeout', label: x.name, sub: B.stripHtml(x.description || '').trim() })).join('')}
 			${row({ act: 'set-store', id: '', icon: 'plus', label: 'Add store', sub: 'Where you buy things; a product can name its usual store' })}` : ''}`;
 		const choreSoon = parseInt(C.userSettings.chores_due_soon_days || 5, 10);
 		out.chores = `
@@ -119,14 +128,49 @@
 		const sheet = $('.sheet.settings');
 		if (!sheet) return;
 		const keep = sheet.scrollTop;
+		const typing = document.activeElement && document.activeElement.id === 'settings-q' ? document.activeElement.selectionStart : null;
 		const all = sections();
 		const first = firstFor(S.route) || ['scanning'];
 		const order = ['scanning', 'stock', 'shop', 'plan', 'chores', 'entities', 'ai', 'grocy']
 			.filter((k) => k !== 'chores' || B.flag('CHORES'));
 		const shown = S.ui.settingsAll ? first.concat(order.filter((k) => !first.includes(k))) : first;
-		sheet.innerHTML = `<div class="grab"></div><h2>Settings</h2>${shown.map((k) => all[k]).join('')}
+		sheet.innerHTML = `<div class="grab"></div><h2>Settings</h2>
+			<label class="search settings-search">${icon('search')}<input id="settings-q" type="search" autocomplete="off" enterkeyhint="search" placeholder="Search settings" value="${esc(S.ui.settingsQ || '')}"></label>
+			${shown.map((k) => all[k]).join('')}
+			<div class="empty" id="settings-none" hidden>${icon('search')}<div>No settings match.</div></div>
 			${S.ui.settingsAll ? '' : `<button class="btn block" data-act="set-all" style="margin-top:16px">Show all settings</button>`}`;
+		if (typing != null) { const q = $('#settings-q'); q.focus(); q.setSelectionRange(typing, typing); }
+		filterSettings();
 		sheet.scrollTop = keep;
+	}
+
+	// A row matches when every word is in it or in the headings it sits under, so "chores" finds the whole
+	// Chores section and "store" finds the Stores rows. Headings with nothing left under them are hidden
+	function filterSettings()
+	{
+		const sheet = $('.sheet.settings');
+		if (!sheet) return;
+		const words = String(S.ui.settingsQ || '').toLowerCase().split(/\s+/).filter(Boolean);
+		let label = null, sub = null, any = 0;
+		const heads = [];
+		for (const el of sheet.children)
+		{
+			if (el.classList.contains('section-label')) { label = { el, n: 0 }; sub = null; heads.push(label); continue; }
+			if (el.classList.contains('set-sub')) { sub = { el, n: 0 }; heads.push(sub); continue; }
+			if (el.classList.contains('set-row'))
+			{
+				const text = [label && label.el.textContent, sub && sub.el.textContent, el.textContent].join(' ').toLowerCase();
+				const hit = words.every((w) => text.includes(w));
+				el.hidden = !hit;
+				if (hit) { any++; if (label) label.n++; if (sub) sub.n++; }
+				continue;
+			}
+			// Notes and other extras only show when not searching
+			if (el.id !== 'settings-none' && !el.classList.contains('settings-search') && !el.classList.contains('grab') && el.tagName !== 'H2') el.hidden = words.length > 0;
+		}
+		for (const h of heads) h.el.hidden = words.length > 0 && !h.n;
+		const none = $('#settings-none');
+		if (none) none.hidden = !words.length || any > 0;
 	}
 
 	// ---------------------------------------------------------------- Grocy lists

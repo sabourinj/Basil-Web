@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.6
+
+- **Settings has a search box** that filters as you type. It looks through every section, not just the page's
+  own, and matches headings too: "chores" shows the Chores section, "store" the stores. It stays at the top while
+  you scroll, and keeps its search while you add or change things.
+- Stores in Settings have an icon.
+
 ## 0.5.5
 
 Grocy's remaining master data can be changed in Basil:

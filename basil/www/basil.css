@@ -4145,3 +4145,14 @@ button.ingredient:hover {
 .more-fields .chip[data-act="edit-conv"] {
 	margin: 2px 0 8px;
 }
+
+/* Settings: a search box that stays at the top while the list scrolls under it */
+.sheet.settings .settings-search {
+	position: sticky;
+	top: -10px;
+	z-index: 2;
+	margin: 0 0 12px;
+	height: 48px;
+	background: var(--surface-solid);
+	box-shadow: 0 6px 12px -8px rgba(0, 0, 0, .35);
+}
