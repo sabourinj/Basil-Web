@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.15
+
+- An optional direct port: set one under **Network** to open Basil at its own address, without Home Assistant's
+  login. Browsers there enter their own Grocy API key, as with the Docker container; the add-on's Grocy and
+  Gemini keys are only used through the sidebar. It's off until you set a port.
+
 ## 0.4.14
 
 - Settings' product groups show the same icons as Stock's group chips, instead of one generic icon for all.

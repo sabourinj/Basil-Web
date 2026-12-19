@@ -1,5 +1,5 @@
 name: Basil
-version: "0.4.14"
+version: "0.4.15"
 slug: basil
 description: A friendlier front end for Grocy - scan, check stock, plan meals and shop
 url: https://github.com/sabourinj/basil-web
@@ -8,6 +8,10 @@ arch:
   - amd64
 ingress: true
 ingress_port: 8099
+ports:
+  80/tcp: null
+ports_description:
+  80/tcp: Direct access without Home Assistant's login (off unless you set a port)
 panel_icon: mdi:sprout
 panel_title: Basil
 options:

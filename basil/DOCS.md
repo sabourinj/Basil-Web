@@ -62,6 +62,24 @@ Grocy in the sidebar. To have the links anyway, set **Link to Grocy** to Grocy's
 for example `http://homeassistant.local:9192` (the port from step 1). They open in a new tab,
 where Grocy asks you to sign in, and only work where that address does, usually at home.
 
+## Opening Basil without Home Assistant (optional)
+
+Basil normally opens only from Home Assistant's sidebar. To open it at its own address as well, for
+example on a kitchen tablet that isn't signed in to Home Assistant, set a port (such as `8098`) under
+**Network** in the add-on's **Configuration** tab, save, and restart Basil. Then open
+`http://homeassistant.local:8098`.
+
+That address has no login in front of it, so it never uses the add-on's keys:
+
+* Each browser enters a Grocy API key the first time, and keeps it. Anyone who can reach the port still
+  needs a key to see anything.
+* Basil still passes its requests to Grocy through the add-on's **Grocy URL**, so Grocy needs no port of its
+  own for this.
+* Gemini works only with a key added in that browser's settings, not the add-on's **Gemini API key**.
+* It's plain `http`, so the camera can't scan there (see below); a scanner or typing works.
+
+Sidebar and direct-port browsers keep separate settings. Leave the port empty to turn this off.
+
 ## Camera scanning
 
 The Scan tab and the stock search can read barcodes with the camera, in any current browser on a

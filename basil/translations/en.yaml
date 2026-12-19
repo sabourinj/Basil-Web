@@ -21,3 +21,8 @@ configuration:
       Optional. A Google Gemini API key (from aistudio.google.com) for Basil's intelligence
       features: filling in new products, shelf-life estimates and meal ideas. Set here, the key
       stays in Home Assistant; turn the features on in Basil's settings.
+network:
+  80/tcp: >-
+    Optional. A port to open Basil directly, such as 8098, without going through Home Assistant.
+    It has no login: each browser enters its own Grocy API key, and the add-on's Grocy and
+    Gemini keys are never used there. Leave it empty to use Basil only from the sidebar.

@@ -5,6 +5,9 @@
 #   Serves ingress on 8099, only to Home Assistant's ingress proxy, so HA's login guards it.
 #   Passes /api to Grocy and adds the API key from the add-on's options, so the browser
 #   never holds a key.
+#   Also serves port 80, the add-on's optional direct port, which Home Assistant only opens
+#   when a host port is set under Network. It works as the plain container does: no login,
+#   each browser holds its own Grocy key, and the add-on's Grocy and Gemini keys stay off it.
 #
 # Plain container:
 #   Serves port 80 (or $PORT). With GROCY_URL set, passes /api through to Grocy unchanged
@@ -21,6 +24,8 @@ WWW=/usr/share/basil
 CONF_DIR=/etc/basil
 CONF=$CONF_DIR/nginx.conf
 OPTIONS=/data/options.json
+DIRECT_PORT=80
+DIRECT_CONFIG=$CONF_DIR/config-direct.js
 
 log() { echo "[basil] $*"; }
 
@@ -67,16 +72,25 @@ GEMINI=false
 [ -n "$GEMINI_KEY" ] && GEMINI=true
 
 # ---- config.js: how the app reaches Grocy
+# For a browser that holds its own key: the plain container, and the add-on's direct port
+standalone_config() {
+	if [ -n "$GROCY_URL" ]; then
+		jq -nc --arg link "$GROCY_LINK" '{standalone: true, apiBase: "api", grocyUrl: $link, extBase: "ext/"}'
+	else
+		echo '{"standalone": true, "extBase": "ext/"}'
+	fi
+}
+write_config() { printf '// Written by basil-start (%s)\nwindow.BasilConfig = %s;\n' "$1" "$2" > "$3"; }
+
+mkdir -p "$CONF_DIR"
 if [ "$MODE" = addon ]; then
 	[ -n "$GROCY_URL" ] || log "Set 'Grocy URL' in the add-on's Configuration tab."
 	[ -n "$API_KEY" ] || log "Set 'Grocy API key' in the add-on's Configuration tab."
-	CONFIG=$(jq -nc --arg link "$GROCY_LINK" --argjson gemini "$GEMINI" '{proxied: true, grocyUrl: $link, extBase: "ext/", gemini: $gemini}')
-elif [ -n "$GROCY_URL" ]; then
-	CONFIG=$(jq -nc --arg link "$GROCY_LINK" '{standalone: true, apiBase: "api", grocyUrl: $link, extBase: "ext/"}')
+	write_config "add-on, ingress" "$(jq -nc --arg link "$GROCY_LINK" --argjson gemini "$GEMINI" '{proxied: true, grocyUrl: $link, extBase: "ext/", gemini: $gemini}')" "$WWW/config.js"
+	write_config "add-on, direct port" "$(standalone_config)" "$DIRECT_CONFIG"
 else
-	CONFIG='{"standalone": true, "extBase": "ext/"}'
+	write_config "container" "$(standalone_config)" "$WWW/config.js"
 fi
-printf '// Written by basil-start (%s mode)\nwindow.BasilConfig = %s;\n' "$MODE" "$CONFIG" > "$WWW/config.js"
 
 # Give the app's files new addresses whenever they change, so an update reaches browsers
 # even through caches that ignore Basil's no-cache header (Cloudflare holds .js and .css
@@ -89,22 +103,15 @@ done
 
 # ---- nginx: a complete config of Basil's own, so it doesn't depend on how the
 # base image lays out nginx's folders
-ACCESS=""
-if [ "$MODE" = addon ]; then
-	ACCESS="allow 172.30.32.2; deny all;"
-fi
 
 # Names are resolved per request, so Basil starts even while Grocy (or the internet) is down
 RESOLVER=$(awk '/^nameserver/ { print $2; exit }' /etc/resolv.conf)
 case "$RESOLVER" in *:*) RESOLVER="[$RESOLVER]" ;; esac
 
-API_BLOCK=""
-if [ -n "$GROCY_URL" ]; then
-	KEY_HEADER=""
-	if [ "$MODE" = addon ]; then
-		KEY_HEADER="proxy_set_header GROCY-API-KEY \"$API_KEY\";"
-	fi
-	API_BLOCK="
+# Passes /api to Grocy. $1: a line that adds the API key, or nothing
+api_block() {
+	[ -n "$GROCY_URL" ] || return 0
+	echo "
 	location /api/ {
 		set \$grocy $GROCY_URL;
 		proxy_pass \$grocy;
@@ -113,12 +120,12 @@ if [ -n "$GROCY_URL" ]; then
 		proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
 		# Home Assistant's own cookies are none of Grocy's business
 		proxy_set_header Cookie \"\";
-		$KEY_HEADER
+		$1
 		proxy_ssl_server_name on;
 		proxy_ssl_verify off;
 		proxy_read_timeout 120s;
 	}"
-fi
+}
 
 GEMINI_BLOCK=""
 if [ "$GEMINI" = true ]; then
@@ -135,26 +142,12 @@ if [ "$GEMINI" = true ]; then
 	}"
 fi
 
-mkdir -p "$CONF_DIR"
-cat > "$CONF" <<NGINX
-worker_processes 1;
-pid /tmp/basil-nginx.pid;
-error_log /dev/stderr warn;
-
-events {
-	worker_connections 256;
-}
-
-http {
-	include /etc/nginx/mime.types;
-	default_type application/octet-stream;
-	access_log off;
-	sendfile on;
-	server_tokens off;
-
+# One server. $1: port, $2: who may connect, $3: /api, $4: /gemini, $5: where config.js comes from
+server_block() {
+	cat <<SERVER
 server {
-	listen $LISTEN default_server;
-	$ACCESS
+	listen $1 default_server;
+	$2
 
 	root $WWW;
 	index index.html;
@@ -166,6 +159,7 @@ server {
 	}
 
 	location = /config.js {
+		$5
 		add_header Cache-Control "no-store";
 	}
 
@@ -182,13 +176,44 @@ server {
 		rewrite ^/ext/upcitemdb/(.*)\$ /prod/trial/\$1 break;
 		proxy_pass \$upc;
 		proxy_set_header Host api.upcitemdb.com;
-		proxy_set_header Cookie \"\";
+		proxy_set_header Cookie "";
 		proxy_ssl_server_name on;
 		proxy_read_timeout 15s;
 	}
-$API_BLOCK
-$GEMINI_BLOCK
+$3
+$4
 }
+SERVER
+}
+
+if [ "$MODE" = addon ]; then
+	# Ingress: only Home Assistant's proxy, which has checked the login, so keys are added here
+	SERVERS=$(server_block "$LISTEN" "allow 172.30.32.2; deny all;" \
+		"$(api_block "proxy_set_header GROCY-API-KEY \"$API_KEY\";")" "$GEMINI_BLOCK" "")
+	# The direct port: no login in front of it, so it adds no keys
+	SERVERS="$SERVERS
+$(server_block "$DIRECT_PORT" "" "$(api_block "")" "" "alias $DIRECT_CONFIG;")"
+else
+	SERVERS=$(server_block "$LISTEN" "" "$(api_block "")" "" "")
+fi
+
+cat > "$CONF" <<NGINX
+worker_processes 1;
+pid /tmp/basil-nginx.pid;
+error_log /dev/stderr warn;
+
+events {
+	worker_connections 256;
+}
+
+http {
+	include /etc/nginx/mime.types;
+	default_type application/octet-stream;
+	access_log off;
+	sendfile on;
+	server_tokens off;
+
+$SERVERS
 }
 NGINX
 
@@ -198,5 +223,8 @@ elif [ "$MODE" = addon ]; then
 	log "Serving on port $LISTEN ($MODE mode), but without a Grocy URL Basil can't load anything"
 else
 	log "Serving on port $LISTEN ($MODE mode); browsers connect to Grocy directly"
+fi
+if [ "$MODE" = addon ]; then
+	log "Direct port (container port $DIRECT_PORT): no login, each browser enters its own Grocy API key. Home Assistant only opens it when a port is set under Network."
 fi
 exec nginx -c "$CONF" -g 'daemon off;'
