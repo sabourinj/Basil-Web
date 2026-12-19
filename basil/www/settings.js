@@ -13,10 +13,12 @@
 	];
 	const SORTS = { smart: 'Needs attention', due: 'Due date', purchased: 'Purchase date', name: 'Name' };
 	const STRATEGIES = { ai_estimate: 'AI Estimate', user_entry: 'User Entry', not_required: 'Not Required' };
-	const FIRST = { scan: 'scanning', stock: 'stock', shop: 'shop', plan: 'plan', more: 'scanning', entities: 'entities' };
-	// The section a page's gear opens on. None for pages without settings of their own (Recipes,
-	// Chores): their gear shows every section rather than Scan's
-	const firstFor = (route) => FIRST[route] || ((B.pageOf(route) || {}).entity ? 'entities' : null);
+	// The sections a page's gear opens on, before Show all settings. Recipes has no settings of its own,
+	// so it gets the meals that Plan it offers. A page not listed shows every section rather than Scan's
+	const FIRST = { scan: ['scanning'], stock: ['stock'], shop: ['shop'], plan: ['plan'], more: ['scanning'], entities: ['entities'],
+		recipes: ['plan'], chores: ['chores'] };
+	const firstFor = (route) => FIRST[route] || ((B.pageOf(route) || {}).entity ? ['entities'] : null);
+	const CHORE_VIEWS = { when: 'By when', person: 'By person' };
 
 	// ---------------------------------------------------------------- the sheet
 
@@ -66,6 +68,11 @@
 		out.shop = `
 			<div class="section-label">Shop</div>
 			${row({ act: 'set-due-soon', icon: 'timer', label: 'Due soon', value: `${C.dueSoonDays} day${C.dueSoonDays == 1 ? '' : 's'}`, sub: 'What Shop, Stock and meal ideas count as due soon. Shared with Grocy.' })}`;
+		const choreSoon = parseInt(C.userSettings.chores_due_soon_days || 5, 10);
+		out.chores = `
+			<div class="section-label">Chores</div>
+			${row({ act: 'set-chores-soon', icon: 'timer', label: 'Due soon', value: `${choreSoon} day${choreSoon == 1 ? '' : 's'}`, sub: 'How far ahead Chores shows what’s coming up. Shared with Grocy.' })}
+			${row({ act: 'set-chores-view', icon: 'home', label: 'Show chores', value: CHORE_VIEWS[prefs.choresView] || CHORE_VIEWS.when, sub: 'By person needs chores with someone assigned' })}`;
 		const ents = S.data.entities || [];
 		out.entities = `
 			<div class="section-label">Custom entities</div>
@@ -100,9 +107,10 @@
 		if (!sheet) return;
 		const keep = sheet.scrollTop;
 		const all = sections();
-		const first = firstFor(S.route) || 'scanning';
-		const order = ['scanning', 'stock', 'shop', 'plan', 'entities', 'ai', 'grocy'];
-		const shown = S.ui.settingsAll ? [first].concat(order.filter((k) => k !== first)) : [first];
+		const first = firstFor(S.route) || ['scanning'];
+		const order = ['scanning', 'stock', 'shop', 'plan', 'chores', 'entities', 'ai', 'grocy']
+			.filter((k) => k !== 'chores' || B.flag('CHORES'));
+		const shown = S.ui.settingsAll ? first.concat(order.filter((k) => !first.includes(k))) : first;
 		sheet.innerHTML = `<div class="grab"></div><h2>Settings</h2>${shown.map((k) => all[k]).join('')}
 			${S.ui.settingsAll ? '' : `<button class="btn block" data-act="set-all" style="margin-top:16px">Show all settings</button>`}`;
 		sheet.scrollTop = keep;
@@ -349,6 +357,27 @@
 			catch (e) { toast('Couldn’t save it in Grocy'); return; }
 			C.userSettings.stock_due_soon_days = v;
 			C.dueSoonDays = parseInt(v, 10);
+			draw();
+			renderView();
+		},
+		'set-chores-soon': async () =>
+		{
+			const now = parseInt(C.userSettings.chores_due_soon_days || 5, 10);
+			const opts = [...new Set([1, 2, 3, 5, 7, 14, now])].sort((a, b) => a - b);
+			const v = await pickDialog({ title: 'Chores due soon', items: opts.map((n) => ({ value: String(n), label: n === 1 ? 'Within 1 day' : `Within ${n} days`, right: n == now ? '✓' : '' })) });
+			if (!v) return;
+			try { await put('/user/settings/chores_due_soon_days', { value: v }); }
+			catch (e) { toast('Couldn’t save it in Grocy'); return; }
+			C.userSettings.chores_due_soon_days = v;
+			draw();
+			renderView();
+		},
+		'set-chores-view': async () =>
+		{
+			const now = prefs.choresView === 'person' ? 'person' : 'when';
+			const v = await pickDialog({ title: 'Show chores', items: Object.entries(CHORE_VIEWS).map(([k, l]) => ({ value: k, label: l, right: k === now ? '✓' : '' })) });
+			if (!v) return;
+			setPref('choresView', v);
 			draw();
 			renderView();
 		},

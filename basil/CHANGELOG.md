@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.4
+
+- The gear on **Chores** opens on a new **Chores** section: **Due soon** (how far ahead Chores shows what's
+  coming up, shared with Grocy) and **Show chores** By when or By person. The gear on **Recipes** opens on the
+  meal planner's meals, which **Plan it** offers. **Show all settings** still shows everything.
+
 ## 0.5.3
 
 - A custom entity page that has to load every item no longer stays blank until the last one arrives: the first
