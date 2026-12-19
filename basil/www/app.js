@@ -78,7 +78,7 @@
 	const flag = (name) => C.featureFlags['GROCY_FEATURE_FLAG_' + name] !== false;
 	C.dueSoonDays = parseInt(C.userSettings.stock_due_soon_days || 5, 10);
 	const NEVER = '2999-12-31';
-	const VERSION = '0.4.16';
+	const VERSION = '0.4.17';
 
 	// ---------------------------------------------------------------- this device's settings
 	// Kept in this browser, like the Android app keeps them on the device
@@ -1426,23 +1426,32 @@
 		btn.disabled = true;
 		try
 		{
-			// Grocy answers with a redirect either way, and sets its session cookies when the
-			// password was right; whether /api then answers says which it was.
+			// Grocy sets its session cookies when the password is right. The add-on turns Grocy's
+			// answer into a redirect to ./?signin=ok or ./?signin=refused.
 			// remember_me is newer Grocy's field, stay_logged_in older Grocy's.
 			const res = await fetch(new URL('login', location.href), {
 				method: 'POST',
 				credentials: 'same-origin',
-				redirect: 'manual',
 				body: new URLSearchParams({ username, password, remember_me: stay, stay_logged_in: stay })
 			});
-			if (res.status >= 500) throw httpError(res.status, res.statusText || 'Grocy is unreachable');
-			await loadRemoteConfig();
+			const verdict = new URL(res.url).searchParams.get('signin');
+			if (verdict === 'refused')
+			{
+				return renderSignIn('Grocy says that username or password is wrong. Use a Grocy user (in Grocy: wrench menu › Manage users), not a Home Assistant one.', username);
+			}
+			if (verdict !== 'ok') throw httpError(res.status >= 500 ? res.status : 0, `Grocy's sign-in answered HTTP ${res.status}`);
 		}
 		catch (e)
 		{
-			return renderSignIn(e.status === 401 ? 'Wrong username or password.'
-				: e instanceof TypeError || e.status >= 500 ? "Basil can't reach Grocy. Check that the Grocy add-on is running, and Basil's Grocy URL."
-				: `Grocy refused: ${e.message}`, username);
+			return renderSignIn(e instanceof TypeError || e.status >= 500 ? "Basil can't reach Grocy. Check that the Grocy add-on is running, and Basil's Grocy URL."
+				: e.message, username);
+		}
+		try { await loadRemoteConfig(); }
+		catch (e)
+		{
+			return renderSignIn(e.status === 401
+				? "Grocy accepted the password, but not the session that came with it, so Basil can't load anything. The Basil add-on's Log tab says more."
+				: `Signed in, but Grocy refused: ${e.message}`, username);
 		}
 		// A fresh page, so nothing of an earlier user's stays in memory
 		location.reload();

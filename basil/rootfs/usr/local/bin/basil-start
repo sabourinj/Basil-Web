@@ -118,11 +118,13 @@ done
 RESOLVER=$(awk '/^nameserver/ { print $2; exit }' /etc/resolv.conf)
 case "$RESOLVER" in *:*) RESOLVER="[$RESOLVER]" ;; esac
 
-# Passes /api to Grocy. $1: a line that adds the API key, or nothing. $2: the cookies Grocy gets
+# Passes /api to Grocy. $1: a line that adds the API key, or nothing. $2: the cookies Grocy gets.
+# $3: anything else, such as a log
 api_block() {
 	[ -n "$GROCY_URL" ] || return 0
 	echo "
 	location /api/ {
+		${3:-}
 		set \$grocy $GROCY_URL;
 		proxy_pass \$grocy;
 		proxy_http_version 1.1;
@@ -166,6 +168,11 @@ signin_block() {
 		proxy_set_header Cookie \"\";
 		proxy_ssl_server_name on;
 		proxy_ssl_verify off;
+		# Grocy redirects to its own address, ending in login?invalid=true when the password was
+		# wrong. Send the browser back to Basil instead, saying which it was
+		proxy_redirect ~^.*invalid=true.*\$ /?signin=refused;
+		proxy_redirect ~^.*\$ /?signin=ok;
+		access_log /dev/stdout basil_signin;
 	}
 
 	location = /logout {
@@ -186,7 +193,14 @@ signin_block() {
 COOKIE_MAPS="
 	map \$cookie_grocy_session \$grocy_c1 { '' ''; default 'grocy_session=\$cookie_grocy_session; '; }
 	map \$cookie_grocy_session_access_token \$grocy_c2 { '' ''; default 'grocy_session_access_token=\$cookie_grocy_session_access_token; '; }
-	map \$cookie_grocy_session_remember_me_token \$grocy_c3 { '' ''; default 'grocy_session_remember_me_token=\$cookie_grocy_session_remember_me_token; '; }"
+	map \$cookie_grocy_session_remember_me_token \$grocy_c3 { '' ''; default 'grocy_session_remember_me_token=\$cookie_grocy_session_remember_me_token; '; }
+
+	# The add-on's Log tab says how each sign-in went, and which session cookies a refused
+	# request carried (whether they were there, never their values)
+	map \$grocy_c1\$grocy_c2\$grocy_c3 \$grocy_cookies_sent { '' 'none'; default 'yes'; }
+	map \$status \$grocy_refused { 401 1; default 0; }
+	log_format basil_signin '[basil] Sign-in on the direct port: Grocy answered \$upstream_status \$upstream_http_location';
+	log_format basil_refused '[basil] Direct port: Grocy refused \$uri (401); Grocy session cookies sent: \$grocy_cookies_sent';"
 
 # One server. $1: port, $2: who may connect, $3: /api, $4: /gemini, $5: where config.js comes from
 server_block() {
@@ -240,7 +254,7 @@ if [ "$MODE" = addon ]; then
 	# people sign in to Grocy itself
 	SERVERS="$COOKIE_MAPS
 $SERVERS
-$(server_block "$DIRECT_PORT" "" "$(api_block "" '$grocy_c1$grocy_c2$grocy_c3')$(signin_block)" "" "alias $DIRECT_CONFIG;")"
+$(server_block "$DIRECT_PORT" "" "$(api_block "" '$grocy_c1$grocy_c2$grocy_c3' 'access_log /dev/stdout basil_refused if=$grocy_refused;')$(signin_block)" "" "alias $DIRECT_CONFIG;")"
 else
 	SERVERS=$(server_block "$LISTEN" "" "$(api_block "" "")" "" "")
 fi

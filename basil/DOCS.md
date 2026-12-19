@@ -134,4 +134,7 @@ ideas, what's in stock.
 * **"Basil can't reach Grocy"**: check the Grocy URL, and that the Grocy add-on is running and
   has a port set (step 1). The add-on's **Log** tab shows the address it's using.
 * **"Grocy refused the API key"**: create a new key (step 3) and paste it again.
+* **Signing in on the direct port fails**: Basil says whether Grocy refused the username and password or
+  something after it. Grocy's users are its own, not Home Assistant's: the Grocy add-on starts with `admin` /
+  `admin`. The add-on's **Log** tab shows Grocy's answer to each sign-in.
 * **Pictures or data look out of date**: use the refresh button in Basil's header.

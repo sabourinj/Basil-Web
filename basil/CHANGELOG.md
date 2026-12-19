@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.17
+
+- Signing in on the direct port now says what went wrong instead of always "Wrong username or password": Grocy
+  refusing the username or password (use a Grocy user, not a Home Assistant one), Grocy accepting it but not the
+  session that follows, or Grocy being unreachable.
+- The add-on's Log tab records each direct-port sign-in (Grocy's answer, never the password) and any request
+  Grocy refuses there, with whether the browser sent Grocy's session cookies.
+
 ## 0.4.16
 
 - The direct port now signs people in with their Grocy username and password, using Grocy's own users, instead
