@@ -1,0 +1,572 @@
+/* Basil Web: Recipes, a page past the tabs (More on phones, the side menu on wider screens).
+ * Grocy's recipes with what's in stock for each, cooking (takes the ingredients out of stock),
+ * missing ingredients to Shop, planning, and adding or editing recipes and their ingredients.
+ * Loaded after app.js (the shared core, Basil), stock.js and plan.js. */
+(function (B)
+{
+	'use strict';
+	const { C, S, LINKS, U, flag, get, post, put, del, raw, esc, $, nf, b64, icon, thumb, recipeThumb, iso, today,
+		quName, topbar, renderView, renderNav, openSheet, closeSheet, toast, actions, confirmDialog, dialog, debounce, viewPhoto } = B;
+
+	// ---------------------------------------------------------------- loading
+
+	// Grocy keeps meal plan days and weeks as recipes too; only "normal" ones are recipes to people
+	const recipes = () => S.data.recipes.filter((r) => !r.type || r.type === 'normal');
+	const recipeOf = (id) => S.data.recipes.find((r) => r.id == id);
+	const fulfilOf = (id) => S.data.fulfillment.find((f) => f.recipe_id == id) || null;
+
+	async function loadRecipes()
+	{
+		const [list, fulfillment] = await Promise.all([get('/objects/recipes'), get('/recipes/fulfillment').catch(() => [])]);
+		S.data.recipes = list;
+		S.data.fulfillment = fulfillment;
+	}
+	B.loaders.push(() => (S.route === 'recipes' ? loadRecipes() : Promise.resolve()));
+
+	// Ingredient amounts are kept in the product's stock unit and shown in the recipe's own,
+	// through Grocy's resolved unit conversions
+	let conversions = null;
+	async function loadConversions()
+	{
+		if (!conversions) conversions = await get('/objects/quantity_unit_conversions_resolved').catch(() => []);
+		return conversions;
+	}
+	function factor(productId, toQu)
+	{
+		const p = S.data.productsById.get(String(productId));
+		if (!p || !toQu || toQu == p.qu_id_stock) return 1;
+		const c = (conversions || []).find((x) => x.product_id == productId && x.from_qu_id == p.qu_id_stock && x.to_qu_id == toQu);
+		return c ? parseFloat(c.factor) || 1 : 1;
+	}
+	// The units an ingredient can be given in: its stock unit and every unit it converts to
+	function unitsFor(productId)
+	{
+		const p = S.data.productsById.get(String(productId));
+		if (!p) return [];
+		const ids = [String(p.qu_id_stock)];
+		for (const c of conversions || []) if (c.product_id == productId && c.from_qu_id == p.qu_id_stock && !ids.includes(String(c.to_qu_id))) ids.push(String(c.to_qu_id));
+		return ids.map((id) => B.qu(id)).filter(Boolean);
+	}
+
+	const servingsText = (n) => `${nf.format(n)} serving${n == 1 ? '' : 's'}`;
+	const money = (n) => new Intl.NumberFormat(C.locale, { style: 'currency', currency: C.currency || 'USD' }).format(n);
+
+	// How ready a recipe is to cook, as a tag
+	function readyTag(f)
+	{
+		if (!f) return '';
+		if (f.need_fulfilled == 1) return `<span class="tag green">${icon('check', 'tiny')}Ready to cook</span>`;
+		if (f.need_fulfilled_with_shopping_list == 1) return `<span class="tag amber">${icon('cart', 'tiny')}Missing ones on the list</span>`;
+		const n = parseInt(f.missing_products_count, 10) || 0;
+		return `<span class="tag red">${n ? `Missing ${n}` : 'Missing some'}</span>`;
+	}
+
+	// ---------------------------------------------------------------- the page
+
+	const FILTERS = { all: 'All', ready: 'Ready to cook', missing: 'Missing some' };
+
+	function renderRecipes(v)
+	{
+		const all = recipes();
+		const ready = all.filter((r) => (fulfilOf(r.id) || {}).need_fulfilled == 1).length;
+		const f = S.ui.recipeFilter || 'all';
+		v.innerHTML = `
+			${topbar('Recipes', LINKS ? `<a class="icon-btn" href="${U('/recipes')}" title="Recipes in Grocy">${icon('external')}</a>` : '')}
+			<label class="search" style="margin-bottom:10px">${icon('search')}<input id="recipe-q" autocomplete="off" placeholder="Search recipes or ingredients" value="${esc(S.ui.recipeQ || '')}"></label>
+			<div class="scroller" style="margin-bottom:12px">
+				<button class="chip" data-act="recipe-add">${icon('plus')}Add recipe</button>
+				${Object.entries(FILTERS).map(([k, l]) => `<button class="chip ${k === f ? 'on' : ''}" data-act="recipe-filter" data-id="${k}">${esc(l)} (${k === 'all' ? all.length : k === 'ready' ? ready : all.length - ready})</button>`).join('')}
+			</div>
+			<div id="recipe-list"></div>`;
+		drawList();
+	}
+
+	// Words of the search in the recipe's name, instructions or (once they've been opened) ingredients
+	function drawList()
+	{
+		const host = $('#recipe-list');
+		if (!host) return;
+		const f = S.ui.recipeFilter || 'all';
+		const words = String(S.ui.recipeQ || '').toLowerCase().split(/\s+/).filter(Boolean);
+		const list = recipes().filter((r) =>
+		{
+			const ok = (fulfilOf(r.id) || {}).need_fulfilled == 1;
+			if (f === 'ready' && !ok) return false;
+			if (f === 'missing' && ok) return false;
+			if (!words.length) return true;
+			const hay = [r.name, B.stripHtml(r.description), (ingredientNames.get(String(r.id)) || []).join(' ')].join(' ').toLowerCase();
+			return words.every((w) => hay.includes(w));
+		}).sort((a, b) =>
+		{
+			const fa = fulfilOf(a.id) || {}, fb = fulfilOf(b.id) || {};
+			return (fb.need_fulfilled == 1) - (fa.need_fulfilled == 1) || (parseFloat(fb.due_score) || 0) - (parseFloat(fa.due_score) || 0) || a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+		});
+		host.innerHTML = list.length ? `<div class="grid">${list.map((r) => `
+			<button class="card shop-item recipe-card" data-act="recipe" data-id="${r.id}">
+				${recipeThumb(r, 'sm')}
+				<div class="body">
+					<div class="title">${esc(r.name)}</div>
+					<div class="meta">${esc(servingsText(parseFloat(r.desired_servings || r.base_servings) || 1))}</div>
+					${readyTag(fulfilOf(r.id))}
+				</div>
+			</button>`).join('')}</div>`
+			: recipes().length ? `<div class="empty">${icon('search')}<div>No recipes match.</div></div>`
+			: `<div class="empty">${icon('book')}<b>No recipes in Grocy yet</b><div>Add one here with its ingredients, and Basil shows when you have everything to cook it.</div></div>`;
+	}
+
+	// Ingredient names of recipes opened so far, for search
+	const ingredientNames = new Map();
+
+	// ---------------------------------------------------------------- one recipe
+
+	async function openRecipe(id)
+	{
+		const r = recipeOf(id);
+		if (!r) return;
+		const sheet = openSheet(`<div class="grab"></div><h2>${esc(r.name)}</h2><div class="skeleton"></div>`);
+		sheet.classList.add('recipe-sheet');
+		sheet.dataset.recipe = id;
+		await fillRecipe(sheet, id);
+	}
+
+	async function fillRecipe(sheet, id)
+	{
+		try
+		{
+			const [resolved] = await Promise.all([get(`/objects/recipes_pos_resolved?query[]=recipe_id=${id}`), loadConversions()]);
+			if (!sheet.isConnected) return;
+			const r = recipeOf(id);
+			ingredientNames.set(String(id), resolved.map((x) => (S.data.productsById.get(String(x.product_id)) || {}).name || x.product_name || ''));
+			sheet.innerHTML = recipeHtml(r, resolved);
+		}
+		catch (e)
+		{
+			if (sheet.isConnected) sheet.innerHTML = `<div class="grab"></div><h2>${esc((recipeOf(id) || {}).name || 'Recipe')}</h2><div class="empty">${esc(e.message)}</div>`;
+		}
+	}
+
+	const picturePath = (r, px) => '/files/recipepictures/' + b64(r.picture_file_name) + `?force_serve_as=picture&best_fit_width=${px}&best_fit_height=${px}`;
+
+	function ingredientRow(x)
+	{
+		const p = S.data.productsById.get(String(x.product_id));
+		const name = p ? p.name : x.product_name || `Product #${x.product_id}`;
+		const shown = (parseFloat(x.recipe_amount) || 0) * factor(x.product_id, x.qu_id);
+		const amount = x.recipe_variable_amount ? x.recipe_variable_amount : `${nf.format(shown)} ${quName(x.qu_id, shown)}`.trim();
+		const stockUnit = p ? p.qu_id_stock : x.qu_id;
+		const okay = x.need_fulfilled == 1;
+		const missing = parseFloat(x.missing_amount) || 0, listed = parseFloat(x.amount_on_shopping_list) || 0;
+		const status = okay ? `${nf.format(parseFloat(x.stock_amount) || 0)} in stock`
+			: [`${B.amountText(missing, stockUnit)} missing`, listed ? `${nf.format(listed)} on the list` : ''].filter(Boolean).join(' · ');
+		return `
+			<div class="ingredient ${okay ? 'ok' : 'short'}">
+				<span class="mark">${icon(okay ? 'check' : listed ? 'cart' : 'alert', 'tiny')}</span>
+				<span class="what"><b>${esc(name)}</b>${x.note ? `<small>${esc(x.note)}</small>` : ''}<small class="${okay ? '' : listed ? 'amber' : 'red'}">${esc(status)}</small></span>
+				<em>${esc(amount)}</em>
+			</div>`;
+	}
+
+	function recipeHtml(r, resolved)
+	{
+		const f = fulfilOf(r.id);
+		const servings = parseFloat(r.desired_servings || r.base_servings) || 1;
+		const groups = new Map();
+		for (const x of resolved)
+		{
+			const g = (x.ingredient_group || '').trim();
+			if (!groups.has(g)) groups.set(g, []);
+			groups.get(g).push(x);
+		}
+		const sorted = [...groups.entries()].sort((a, b) => (!a[0] ? -1 : !b[0] ? 1 : a[0].localeCompare(b[0])));
+		const short = resolved.filter((x) => x.need_fulfilled_with_shopping_list != 1).length;
+		const steps = B.htmlToText(r.description);
+		const inPlan = flag('RECIPES') && !!B.slotPicker;
+		return `
+			<div class="grab"></div>
+			<h2>${esc(r.name)}</h2>
+			<div class="sheet-head ${r.picture_file_name || r._emoji ? '' : 'no-pic'}">
+				${r.picture_file_name && !window.BasilMockApi ? `<span data-act="photo" data-path="${esc(picturePath(r, 256))}">${recipeThumb(r, 'lg')}</span>` : r._emoji ? recipeThumb(r, 'lg') : ''}
+				<div class="action-grid">
+					<button class="btn primary" data-act="recipe-cook" data-id="${r.id}" ${resolved.length ? '' : 'disabled'}>${icon('dining')}Cook it</button>
+					<button class="btn" data-act="recipe-shop" data-id="${r.id}" ${short ? '' : 'disabled'}>${icon('cart')}Missing to list</button>
+					${inPlan ? `<button class="btn" data-act="recipe-plan" data-id="${r.id}">${icon('calendar')}Plan it</button>` : ''}
+					<button class="btn" data-act="recipe-edit" data-id="${r.id}">${icon('pencil')}Edit</button>
+				</div>
+			</div>
+			<div class="stepper">
+				<div class="what"><div class="big">${esc(servingsText(servings))}</div><div class="muted">${r.base_servings && parseFloat(r.base_servings) !== servings ? `The recipe is for ${esc(nf.format(r.base_servings))}; amounts are scaled` : 'Amounts below are for this many'}</div></div>
+				<button class="round" data-act="recipe-servings" data-id="${r.id}" data-n="-1" ${servings > 1 ? '' : 'disabled'} title="Fewer servings">${icon('minus')}</button>
+				<button class="round" data-act="recipe-servings" data-id="${r.id}" data-n="1" title="More servings">${icon('plus')}</button>
+			</div>
+			<div class="section-label" style="margin-top:16px">Ingredients ${f ? readyTag(f) : ''}</div>
+			${resolved.length ? sorted.map(([g, xs]) => `${g ? `<div class="set-sub">${esc(g)}</div>` : ''}<div class="ingredients">${xs.map(ingredientRow).join('')}</div>`).join('')
+				: `<div class="card note-card"><b>No ingredients yet</b><div class="muted">Add them with Edit, and Basil checks them against your stock.</div></div>`}
+			${f && parseFloat(f.costs) > 0 ? `<div class="faint" style="margin:8px 4px 0">About ${esc(money(parseFloat(f.costs)))} at last prices</div>` : ''}
+			${steps ? `<div class="section-label" style="margin-top:18px">Instructions</div><div class="card recipe-steps">${esc(steps)}</div>` : ''}`;
+	}
+
+	function redrawOpen(id)
+	{
+		const sheet = $('.sheet.open.recipe-sheet');
+		if (sheet && sheet.dataset.recipe == id) fillRecipe(sheet, id);
+	}
+
+	// Grocy scales the resolved amounts, cooking and missing ingredients by desired_servings
+	async function changeServings(id, n)
+	{
+		const r = recipeOf(id);
+		if (!r) return;
+		const next = Math.max(1, (parseFloat(r.desired_servings || r.base_servings) || 1) + n);
+		r.desired_servings = next;
+		try
+		{
+			await put(`/objects/recipes/${id}`, { desired_servings: next });
+			S.data.fulfillment = await get('/recipes/fulfillment').catch(() => S.data.fulfillment);
+		}
+		catch (e) { toast(e.message, { error: true }); }
+		redrawOpen(id);
+		if (S.route === 'recipes') drawList();
+	}
+
+	async function cook(id)
+	{
+		const r = recipeOf(id);
+		if (!r) return;
+		const n = parseFloat(r.desired_servings || r.base_servings) || 1;
+		if (!await confirmDialog({ title: `Cook ${r.name}?`, icon: 'dining', ok: 'Cook it', body: `This takes the ingredients for ${servingsText(n)} out of stock in Grocy.` })) return;
+		try
+		{
+			await post(`/recipes/${id}/consume`);
+			B.flutter();
+			toast(`Cooked ${r.name}: its ingredients came out of stock`);
+		}
+		catch (e)
+		{
+			toast(/not enough|amount/i.test(e.message) ? `Not enough in stock to cook ${r.name}. ${e.message}` : e.message, { error: true });
+			return;
+		}
+		await Promise.all([B.loadStock().catch(() => {}), get('/recipes/fulfillment').then((f) => { S.data.fulfillment = f; }).catch(() => {})]);
+		redrawOpen(id);
+		if (S.route === 'recipes') renderView();
+	}
+
+	async function shopMissing(id)
+	{
+		const r = recipeOf(id);
+		try
+		{
+			await post(`/recipes/${id}/add-not-fulfilled-products-to-shoppinglist`, { excludedProductIds: [] });
+			toast(`Added what ${r ? r.name : 'the recipe'} is missing to the shopping list`);
+		}
+		catch (e) { toast(e.message, { error: true }); return; }
+		await Promise.all([B.loadShop().catch(() => {}), get('/recipes/fulfillment').then((f) => { S.data.fulfillment = f; }).catch(() => {})]);
+		renderNav();
+		redrawOpen(id);
+		if (S.route === 'recipes') drawList();
+	}
+
+	async function planRecipe(id)
+	{
+		const r = recipeOf(id);
+		if (!r) return;
+		if (!S.data.sections.length && B.loadPlan) await B.loadPlan().catch(() => {});
+		const slot = await B.slotPicker({ title: `Plan ${r.name}`, day: iso(today()), ok: 'Plan it' });
+		if (!slot) return;
+		const body = { day: slot.day, type: 'recipe', recipe_id: parseInt(id, 10), recipe_servings: parseFloat(r.desired_servings || r.base_servings) || 1 };
+		if (slot.section) body.section_id = parseInt(slot.section, 10);
+		try
+		{
+			await post('/objects/meal_plan', body);
+			toast(`Planned ${r.name} for ${B.when(slot.day, slot.section)}`);
+		}
+		catch (e) { toast(e.message, { error: true }); }
+	}
+
+	// ---------------------------------------------------------------- adding and editing
+
+	async function addRecipe()
+	{
+		const r = await dialog(`
+			<h3>Add recipe</h3>
+			<div class="field"><label>Name</label><input data-name maxlength="120" placeholder="Taco night"></div>
+			<div class="dlg-btns"><button class="btn" data-dlg="cancel">Cancel</button><button class="btn primary" data-dlg="ok">Next</button></div>`, (box) =>
+		{
+			const input = box.querySelector('[data-name]');
+			input.addEventListener('keydown', (e) => { if (e.key === 'Enter') box.querySelector('[data-dlg="ok"]').click(); });
+			box._name = () => input.value.trim();
+			setTimeout(() => input.focus(), 50);
+			S.ui.dlgBox = box;
+		});
+		const name = S.ui.dlgBox._name();
+		if (r !== 'ok') return;
+		if (!name) return toast('Give it a name.', { error: true });
+		try
+		{
+			const res = await post('/objects/recipes', { name, base_servings: 1, desired_servings: 1, type: 'normal' });
+			await loadRecipes();
+			if (S.route === 'recipes') renderView();
+			openEditor(res.created_object_id);
+		}
+		catch (e) { toast(/UNIQUE/i.test(e.message) ? `There's already a recipe called ${name}.` : e.message, { error: true }); }
+	}
+
+	async function openEditor(id)
+	{
+		const r = recipeOf(id);
+		if (!r) return;
+		const sheet = openSheet(`<div class="grab"></div><h2>Edit recipe</h2><div class="skeleton"></div>`);
+		sheet.classList.add('recipe-edit');
+		sheet.dataset.recipe = id;
+		sheet._st = { name: r.name, servings: parseFloat(r.base_servings) || 1, steps: B.htmlToText(r.description) };
+		await fillEditor(sheet);
+	}
+
+	async function fillEditor(sheet)
+	{
+		const id = sheet.dataset.recipe;
+		const r = recipeOf(id);
+		const st = sheet._st;
+		let pos = [];
+		try { [pos] = await Promise.all([get(`/objects/recipes_pos?query[]=recipe_id=${id}`), loadConversions()]); }
+		catch (e) { toast(e.message, { error: true }); }
+		if (!sheet.isConnected) return;
+		sheet._pos = pos;
+		sheet.innerHTML = `
+			<div class="grab"></div>
+			<div class="edit-head">
+				<span data-act="recipe-photo" data-id="${id}" title="Change picture">${recipeThumb(r, 'lg')}<i>${icon('camera')}</i></span>
+				<div><h2 style="margin:0">Edit recipe</h2><div class="muted">${esc(r.name)}</div></div>
+				<button class="icon-btn danger" data-act="recipe-delete" data-id="${id}" title="Delete recipe">${icon('trash')}</button>
+			</div>
+			<div class="action-grid" style="margin-bottom:14px">
+				<button class="btn" data-act="recipe-photo" data-id="${id}" data-capture="1">${icon('camera')}Take photo</button>
+				<button class="btn" data-act="recipe-photo" data-id="${id}">${icon('image')}Choose picture</button>
+			</div>
+			<div class="field"><label>Name</label><input data-f="name" value="${esc(st.name)}" maxlength="120"></div>
+			<label class="dlg-label">Makes</label>
+			<div class="stepper small"><div class="what"><div class="big" data-out="servings">${nf.format(st.servings)}</div><div class="muted">servings, as the amounts are written</div></div>
+				<button type="button" class="round" data-step="-1">${icon('minus')}</button><button type="button" class="round" data-step="1">${icon('plus')}</button></div>
+			<label class="dlg-label">Ingredients</label>
+			<div class="ingredients edit">
+				${pos.map((x) =>
+				{
+					const p = S.data.productsById.get(String(x.product_id));
+					const shown = (parseFloat(x.amount) || 0) * factor(x.product_id, x.qu_id);
+					return `<button type="button" class="ingredient" data-act="ing-edit" data-id="${x.id}">
+						<span class="what"><b>${esc(p ? p.name : `Product #${x.product_id}`)}</b>${x.ingredient_group || x.note ? `<small>${esc([x.ingredient_group, x.note].filter(Boolean).join(' · '))}</small>` : ''}</span>
+						<em>${esc(x.variable_amount || `${nf.format(shown)} ${quName(x.qu_id, shown)}`.trim())}</em>${icon('pencil', 'tiny')}
+					</button>`;
+				}).join('') || '<p class="faint" style="margin:4px">None yet</p>'}
+			</div>
+			<button type="button" class="btn block" data-act="ing-edit" data-id="" style="margin:8px 0 14px">${icon('plus')}Add ingredient</button>
+			<div class="field"><label>Instructions</label><textarea data-f="steps" rows="7" placeholder="Steps, one per line">${esc(st.steps)}</textarea></div>
+			<div class="dlg-btns"><button type="button" class="btn" data-act="close-sheet">Cancel</button><button type="button" class="btn primary" data-act="recipe-save" data-id="${id}">Save changes</button></div>`;
+		if (sheet._wired) return;
+		sheet._wired = true;
+		sheet.addEventListener('input', (e) => { const f = e.target.dataset.f; if (f) st[f] = e.target.value; });
+		sheet.addEventListener('click', (e) =>
+		{
+			const step = e.target.closest('[data-step]');
+			if (!step) return;
+			st.servings = Math.max(1, st.servings + parseInt(step.dataset.step, 10));
+			sheet.querySelector('[data-out="servings"]').textContent = nf.format(st.servings);
+		});
+	}
+
+	async function saveRecipe(id)
+	{
+		const sheet = $('.sheet.open.recipe-edit');
+		if (!sheet) return;
+		const st = sheet._st;
+		if (!st.name.trim()) return toast('Give it a name.', { error: true });
+		const r = recipeOf(id);
+		const body = { name: st.name.trim(), base_servings: st.servings, description: B.textToHtml(st.steps) };
+		// Keep cooking for the same number of servings unless it was the recipe's own
+		if (!r.desired_servings || parseFloat(r.desired_servings) === parseFloat(r.base_servings)) body.desired_servings = st.servings;
+		try
+		{
+			await put(`/objects/recipes/${id}`, body);
+			toast(`Saved ${body.name}`);
+		}
+		catch (e) { return toast(/UNIQUE/i.test(e.message) ? `There's already a recipe called ${body.name}.` : e.message, { error: true }); }
+		await loadRecipes();
+		closeSheet();
+		if (S.route === 'recipes') renderView();
+		setTimeout(() => openRecipe(id), 280);
+	}
+
+	async function deleteRecipe(id)
+	{
+		const r = recipeOf(id);
+		if (!r || !await confirmDialog({ title: `Delete ${r.name}?`, danger: true, ok: 'Delete', icon: 'trash', body: 'The recipe and its ingredients go from Grocy, and it comes off the meal plan. Your stock isn’t touched.' })) return;
+		try
+		{
+			await del(`/objects/recipes/${id}`);
+			toast(`Deleted ${r.name}`);
+		}
+		catch (e) { return toast(e.message, { error: true }); }
+		closeSheet();
+		await loadRecipes();
+		if (S.route === 'recipes') renderView();
+	}
+
+	async function recipePhoto(id, capture)
+	{
+		const file = await B.choosePhoto(capture);
+		if (!file) return;
+		try
+		{
+			const jpeg = await B.shrinkImage(file, 1024, 0.85);
+			const name = B.newPictureName();
+			await raw('PUT', '/files/recipepictures/' + btoa(name), jpeg);
+			await put(`/objects/recipes/${id}`, { picture_file_name: name });
+			const r = recipeOf(id);
+			if (r) { r.picture_file_name = name; delete r._emoji; }
+			toast('Picture saved to Grocy');
+		}
+		catch (e) { return toast("Couldn't save the picture: " + e.message, { error: true }); }
+		const sheet = $('.sheet.open.recipe-edit');
+		if (sheet) fillEditor(sheet);
+		if (S.route === 'recipes') drawList();
+	}
+
+	// One ingredient: a product, how much of it in which unit, and an optional group and note
+	async function editIngredient(posId)
+	{
+		const sheet = $('.sheet.open.recipe-edit');
+		if (!sheet) return;
+		const recipeId = sheet.dataset.recipe;
+		const x = posId ? (sheet._pos || []).find((y) => y.id == posId) : null;
+		const groups = [...new Set((sheet._pos || []).map((y) => (y.ingredient_group || '').trim()).filter(Boolean))];
+		const st = {
+			productId: x ? String(x.product_id) : '',
+			quId: x ? String(x.qu_id || '') : '',
+			amount: x ? (parseFloat(x.amount) || 0) * factor(x.product_id, x.qu_id) : 1,
+			note: x ? x.note || '' : '',
+			group: x ? x.ingredient_group || '' : ''
+		};
+		const product = () => S.data.productsById.get(st.productId);
+		const r = await dialog(`
+			<h3>${x ? 'Edit ingredient' : 'Add ingredient'}</h3>
+			<div class="field"><label>Product</label><input data-q autocomplete="off" placeholder="Search Grocy's products" value="${esc(product() ? product().name : '')}"></div>
+			<div class="suggest static" data-sugg></div>
+			<div class="field-grid">
+				<div class="field"><label>Amount</label><input data-amount type="number" min="0" step="any" inputmode="decimal" value="${esc(String(Math.round(st.amount * 1000) / 1000))}"></div>
+				<div class="field"><label>Group</label><input data-group list="ing-groups" value="${esc(st.group)}" placeholder="e.g. Sauce"><datalist id="ing-groups">${groups.map((g) => `<option value="${esc(g)}">`).join('')}</datalist></div>
+			</div>
+			<label class="dlg-label">Unit</label>
+			<div class="chips" data-units></div>
+			<div class="field"><label>Note</label><input data-note value="${esc(st.note)}" maxlength="200" placeholder="e.g. finely chopped"></div>
+			${x ? `<button class="btn ghost danger" data-dlg="delete">${icon('trash')}Remove ingredient</button>` : ''}
+			<div class="dlg-btns"><button class="btn" data-dlg="cancel">Cancel</button><button class="btn primary" data-dlg="ok">Save</button></div>`, (box) =>
+		{
+			const q = box.querySelector('[data-q]');
+			const drawUnits = () =>
+			{
+				const p = product();
+				const units = p ? unitsFor(p.id) : [];
+				if (p && !units.some((u) => String(u.id) === st.quId)) st.quId = String(p.qu_id_stock);
+				box.querySelector('[data-units]').innerHTML = units.length ? units.map((u) => `<button class="chip ${String(u.id) === st.quId ? 'on' : ''}" data-qu="${u.id}">${esc(u.name_plural || u.name)}</button>`).join('')
+					: '<span class="faint">Pick a product first</span>';
+				box.querySelector('[data-dlg="ok"]').disabled = !p;
+			};
+			const drawSugg = () =>
+			{
+				const term = q.value.trim().toLowerCase();
+				const hits = term && !(product() && product().name.toLowerCase() === term) ? B.rankProducts(term, S.data.products.filter((p) => !B.isParent(p)), 6) : [];
+				box.querySelector('[data-sugg]').innerHTML = hits.map((p) => `<button class="sugg" data-pid="${p.id}">${thumb(p, 64, 'sm')}<span>${B.mark(p.name, term)}</span></button>`).join('');
+			};
+			q.addEventListener('input', () =>
+			{
+				const exact = S.data.products.find((p) => p.name.toLowerCase() === q.value.trim().toLowerCase());
+				st.productId = exact ? String(exact.id) : '';
+				drawSugg();
+				drawUnits();
+			});
+			box.addEventListener('click', (e) =>
+			{
+				const s = e.target.closest('[data-pid]'), u = e.target.closest('[data-qu]');
+				if (s)
+				{
+					st.productId = s.dataset.pid;
+					q.value = product().name;
+					drawSugg();
+					drawUnits();
+					box.querySelector('[data-amount]').focus();
+				}
+				if (u)
+				{
+					st.quId = u.dataset.qu;
+					drawUnits();
+				}
+			});
+			box._read = () =>
+			{
+				st.amount = parseFloat(box.querySelector('[data-amount]').value) || 0;
+				st.note = box.querySelector('[data-note]').value.trim();
+				st.group = box.querySelector('[data-group]').value.trim();
+			};
+			drawUnits();
+			if (!x) setTimeout(() => q.focus(), 50);
+			S.ui.dlgBox = box;
+		});
+		if (r !== 'ok' && r !== 'delete') return;
+		S.ui.dlgBox._read();
+		try
+		{
+			if (r === 'delete')
+			{
+				await del(`/objects/recipes_pos/${x.id}`);
+			}
+			else
+			{
+				if (!st.amount) return toast('Give it an amount.', { error: true });
+				const body = {
+					recipe_id: parseInt(recipeId, 10), product_id: parseInt(st.productId, 10), qu_id: parseInt(st.quId, 10),
+					amount: st.amount / factor(st.productId, st.quId), note: st.note || null, ingredient_group: st.group || null
+				};
+				if (x) await put(`/objects/recipes_pos/${x.id}`, body);
+				else await post('/objects/recipes_pos', body);
+			}
+		}
+		catch (e) { return toast(e.message, { error: true }); }
+		S.data.fulfillment = await get('/recipes/fulfillment').catch(() => S.data.fulfillment);
+		fillEditor(sheet);
+	}
+
+	// ---------------------------------------------------------------- wiring
+
+	B.pages.push({ id: 'recipes', label: 'Recipes', icon: 'book', sub: 'What you can cook from stock', on: () => flag('RECIPES'), view: renderRecipes });
+
+	document.addEventListener('input', debounce((e) =>
+	{
+		if (e.target.id !== 'recipe-q') return;
+		S.ui.recipeQ = e.target.value;
+		drawList();
+	}, 120));
+
+	B.on('route', (r) =>
+	{
+		if (r !== 'recipes' || !S.loaded) return;
+		loadRecipes().then(renderView).catch((e) => toast(e.message, { error: true }));
+	});
+
+	Object.assign(actions, {
+		recipe: (el) => openRecipe(el.dataset.id),
+		'recipe-filter': (el) => { S.ui.recipeFilter = el.dataset.id; renderView(); },
+		'recipe-servings': (el) => changeServings(el.dataset.id, parseInt(el.dataset.n, 10)),
+		'recipe-cook': (el) => cook(el.dataset.id),
+		'recipe-shop': (el) => shopMissing(el.dataset.id),
+		'recipe-plan': (el) => planRecipe(el.dataset.id),
+		'recipe-add': () => addRecipe(),
+		'recipe-edit': (el) => { closeSheet(true); openEditor(el.dataset.id); },
+		'recipe-save': (el) => saveRecipe(el.dataset.id),
+		'recipe-delete': (el) => deleteRecipe(el.dataset.id),
+		'recipe-photo': (el) => recipePhoto(el.dataset.id, !!el.dataset.capture),
+		'ing-edit': (el) => editIngredient(el.dataset.id)
+	});
+	// The product sheet's picture action, for recipe pictures too
+	if (!actions.photo) actions.photo = (el) => viewPhoto(el.dataset.path);
+
+	Object.assign(B, { loadRecipes, openRecipe });
+})(window.Basil);

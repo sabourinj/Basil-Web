@@ -29,8 +29,11 @@
 		{ id: 3, name: 'Bottle', name_plural: 'Bottles' },
 		{ id: 4, name: 'Can', name_plural: 'Cans' },
 		{ id: 5, name: 'Loaf', name_plural: 'Loaves' },
-		{ id: 6, name: 'Item', name_plural: 'Items' }
+		{ id: 6, name: 'Item', name_plural: 'Items' },
+		{ id: 7, name: 'Tablespoon', name_plural: 'Tablespoons' }
 	];
+	// Olive oil is kept by the bottle and measured by the tablespoon in recipes
+	const quantity_unit_conversions_resolved = [{ id: 1, product_id: 21, from_qu_id: 3, to_qu_id: 7, factor: 33 }];
 
 	// [id, name, emoji, group, location, qu, min stock, default due days, due_type, barcode]
 	const P = [
@@ -90,13 +93,23 @@
 	].map(([shopping_list_id, product_id, amount, done, note]) => ({ id: nextShop++, shopping_list_id, product_id, amount, done, note, qu_id: product_id ? products[product_id - 1].qu_id_purchase : null }));
 
 	const recipes = [
-		{ id: 1, name: 'Taco Night', type: 'normal', _emoji: '🌮' },
-		{ id: 2, name: 'Chicken Florentine', type: 'normal', _emoji: '🍗' },
-		{ id: 3, name: 'Crispy Chicken & Pico Rice Bowl', type: 'normal', _emoji: '🍚' },
-		{ id: 4, name: 'Spaghetti & Meatballs', type: 'normal', _emoji: '🍝' },
-		{ id: 5, name: 'Spinach Omelette', type: 'normal', _emoji: '🍳' },
-		{ id: 6, name: 'Avocado Toast', type: 'normal', _emoji: '🥑' }
-	];
+		[1, 'Taco Night', '🌮', 4, '<p>Brown the chicken with a pinch of cumin.</p><p>Warm the chips, then pile on tomatoes, avocado and cheese.</p>'],
+		[2, 'Chicken Florentine', '🍗', 2, '<p>Sear the chicken in olive oil, 6 minutes a side.</p><p>Wilt the spinach in the same pan and finish with parmesan.</p>'],
+		[3, 'Crispy Chicken & Pico Rice Bowl', '🍚', 4, '<p>Cook the rice. Crisp the chicken.</p><p>Dice tomatoes and avocado for the pico and serve over the rice.</p>'],
+		[4, 'Spaghetti & Meatballs', '🍝', 4, '<p>Simmer the meatballs in the crushed tomatoes for 20 minutes.</p><p>Boil the spaghetti and top with parmesan.</p>'],
+		[5, 'Spinach Omelette', '🍳', 1, '<p>Whisk the eggs, pour into a hot buttered pan, add spinach and cheddar and fold.</p>'],
+		[6, 'Avocado Toast', '🥑', 2, '<p>Toast the bread, smash the avocado on top, and add a fried egg.</p>']
+	].map(([id, name, emoji, servings, description]) => ({ id, name, type: 'normal', _emoji: emoji, base_servings: servings, desired_servings: servings, description, picture_file_name: null, not_check_shoppinglist: 0 }));
+	// Ingredients: [recipe, product, amount (in the product's stock unit), unit, group, note]
+	let nextPos = 1;
+	const recipes_pos = [
+		[1, 22, 1, 2, '', ''], [1, 10, 1, 2, '', 'or taco shells'], [1, 16, 2, 6, 'Toppings', 'diced'], [1, 17, 1, 6, 'Toppings', ''], [1, 26, 1, 2, 'Toppings', 'shredded'],
+		[2, 22, 1, 2, '', ''], [2, 15, 1, 2, '', ''], [2, 1, 1, 3, '', ''], [2, 21, 2 / 33, 7, '', ''],
+		[3, 18, 1, 2, '', ''], [3, 22, 1, 2, '', ''], [3, 16, 2, 6, 'Pico', ''], [3, 17, 1, 6, 'Pico', ''],
+		[4, 19, 1, 2, '', ''], [4, 7, 1, 2, '', ''], [4, 20, 1, 4, '', ''], [4, 1, 1, 3, '', 'to serve'],
+		[5, 5, 3, 6, '', ''], [5, 15, 1, 2, '', 'a handful'], [5, 26, 1, 2, '', ''],
+		[6, 12, 1, 5, '', ''], [6, 17, 1, 6, '', 'ripe'], [6, 5, 1, 6, '', '']
+	].map(([recipe_id, product_id, amount, qu_id, ingredient_group, note]) => ({ id: nextPos++, recipe_id, product_id, amount, qu_id, ingredient_group: ingredient_group || null, note: note || null, variable_amount: null, only_check_single_unit_in_stock: 0, not_check_stock_fulfillment: 0, price_factor: 1 }));
 	const meal_plan_sections = [
 		{ id: -1, name: '', sort_number: -1, time_info: '' },
 		{ id: 1, name: 'Breakfast', sort_number: 1, time_info: '07:30' },
@@ -110,13 +123,29 @@
 		id: nextMeal++, day: day(offset), type, recipe_id, section_id, recipe_servings, done, note: note || null,
 		product_id: product_id || null, product_amount: product_id ? 1 : 0, product_qu_id: null
 	}));
-	const fulfillment = [
-		{ recipe_id: 4, need_fulfilled: 1, due_score: 0 },
-		{ recipe_id: 5, need_fulfilled: 1, due_score: 12 },
-		{ recipe_id: 6, need_fulfilled: 1, due_score: 8 },
-		{ recipe_id: 1, need_fulfilled: 0, due_score: 0 }
-	];
-	for (const r of recipes) r._emoji && (r.picture_file_name = null);
+
+	// Chores and who does them
+	const users = [{ id: 1, username: 'demo', display_name: 'Demo' }, { id: 2, username: 'sam', display_name: 'Sam' }];
+	const stamp = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:00`;
+	const at = (days, hh, mm) => { const d = new Date(); d.setDate(d.getDate() + days); d.setHours(hh || 0, mm || 0, 0, 0); return stamp(d); };
+	// [id, name, period, interval, config, day of month, date only, assignment, consume product, amount, notes]
+	const chores = [
+		[1, 'Water the plants', 'weekly', 1, 'monday,thursday', 0, 1, 'no-assignment', null, null, 'The fern by the window likes a bit extra.'],
+		[2, 'Change the bed sheets', 'weekly', 2, 'sunday', 0, 1, 'in-alphabetical-order', null, null, ''],
+		[3, 'Take out the recycling', 'weekly', 1, 'tuesday', 0, 1, 'who-least-did-first', null, null, 'Bins go out the night before.'],
+		[4, 'Clean the fridge', 'monthly', 1, '', 1, 1, 'no-assignment', 24, 1, 'Toss anything past its date first.'],
+		[5, 'Descale the kettle', 'adaptive', 1, '', 0, 1, 'no-assignment', null, null, ''],
+		[6, 'Replace the water filter', 'manually', 1, '', 0, 1, 'no-assignment', null, null, ''],
+		[7, 'Feed the fish', 'daily', 1, '', 0, 0, 'random', null, null, 'A pinch, not a handful.']
+	].map(([id, name, period_type, period_interval, period_config, period_days, track_date_only, assignment_type, product_id, product_amount, description]) => ({
+		id, name, description, period_type, period_interval, period_config, period_days, track_date_only, rollover: 0, active: 1,
+		assignment_type, assignment_config: assignment_type === 'no-assignment' ? '' : '1,2', next_execution_assigned_to_user_id: assignment_type === 'no-assignment' ? null : id % 2 + 1,
+		consume_product_on_execution: product_id ? 1 : 0, product_id, product_amount, start_date: at(-60, period_type === 'daily' ? 8 : 0)
+	}));
+	let nextChoreLog = 1;
+	const chores_log = [[1, -2], [1, -5], [2, -15], [3, -1], [3, -8], [4, -10], [5, -20], [5, -50], [6, -120], [7, -1, 8]].map(([chore_id, ago, hh]) => ({
+		id: nextChoreLog++, chore_id, tracked_time: at(ago, hh || 0), done_by_user_id: ago % 2 ? 1 : 2, skipped: 0, undone: 0
+	}));
 
 	// Barcodes, as Grocy keeps them
 	let nextBarcode = 1;
@@ -130,6 +159,29 @@
 	const ufValues = new Map();
 	ufValues.set('products:25', { do_not_buy: '1' });
 	ufValues.set('product_groups:5', { expiration_strategy: 'ai_estimate' });
+
+	// Custom entities: lists of the household's own, with their fields and items
+	const userentities = [
+		{ id: 1, name: 'warranties', caption: 'Warranties', description: 'What’s covered, and until when', show_in_sidebar_menu: 1, icon_css_class: '' },
+		{ id: 2, name: 'paint', caption: 'Paint colors', description: 'For touch-ups', show_in_sidebar_menu: 0, icon_css_class: '' }
+	];
+	const entityField = (entity, name, caption, type, sort, config, required) => userfields.push({ id: nextUserfield++, entity: 'userentity-' + entity, name, caption, type, sort_number: sort, config: config || null, input_required: required ? 1 : 0, show_as_column_in_tables: 1, default_value: null });
+	entityField('warranties', 'item', 'Item', 'text-single-line', 10, null, true);
+	entityField('warranties', 'store', 'Store', 'preset-list', 20, 'Costco\nTarget\nAmazon\nHome Depot');
+	entityField('warranties', 'expires', 'Covered until', 'date', 30);
+	entityField('warranties', 'price', 'Price', 'number-currency', 40);
+	entityField('warranties', 'registered', 'Registered', 'checkbox', 50);
+	entityField('warranties', 'notes', 'Notes', 'text-multi-line', 60);
+	entityField('paint', 'room', 'Room', 'text-single-line', 10, null, true);
+	entityField('paint', 'color', 'Color', 'text-single-line', 20);
+	entityField('paint', 'finish', 'Finish', 'preset-list', 30, 'Flat\nEggshell\nSatin\nSemi-gloss');
+	entityField('paint', 'where', 'Where to buy', 'link-with-title', 40);
+	const userobjects = [{ id: 1, userentity_id: 1 }, { id: 2, userentity_id: 1 }, { id: 3, userentity_id: 1 }, { id: 4, userentity_id: 2 }, { id: 5, userentity_id: 2 }];
+	ufValues.set('userentity-warranties:1', { item: 'Dishwasher', store: 'Home Depot', expires: day(400), price: '649', registered: '1', notes: 'Model DW80R. Receipt in the kitchen drawer.' });
+	ufValues.set('userentity-warranties:2', { item: 'Stand mixer', store: 'Costco', expires: day(45), price: '299.99', registered: '0' });
+	ufValues.set('userentity-warranties:3', { item: 'Headphones', store: 'Amazon', expires: day(-20), price: '179', registered: '1' });
+	ufValues.set('userentity-paint:4', { room: 'Living room', color: 'Swiss Coffee', finish: 'Eggshell', where: JSON.stringify({ title: 'Paint store', link: 'https://example.com/paint' }) });
+	ufValues.set('userentity-paint:5', { room: 'Bathroom', color: 'Sea Salt', finish: 'Semi-gloss' });
 
 	// ------------------------------------------------------------ derived views
 
@@ -174,6 +226,99 @@
 			const have = s ? s.amount : 0;
 			return { id: p.id, name: p.name, amount_missing: p.min_stock_amount - have, is_partly_in_stock: have > 0 ? 1 : 0 };
 		}).filter((m) => m.amount_missing > 0);
+	}
+
+	// Grocy's recipes_pos_resolved: each ingredient scaled to the servings wanted, against stock
+	const stockOf = (pid) => entries.filter((e) => e.product_id == pid).reduce((a, e) => a + e.amount, 0);
+	const listedOf = (pid) => shopping_list.filter((i) => i.product_id == pid && i.done != 1).reduce((a, i) => a + (parseFloat(i.amount) || 0), 0);
+	function resolvedPositions()
+	{
+		return recipes_pos.map((rp) =>
+		{
+			const r = recipes.find((x) => x.id == rp.recipe_id);
+			if (!r) return null;
+			const need = rp.amount * (r.desired_servings || 1) / (r.base_servings || 1);
+			const have = stockOf(rp.product_id), listed = listedOf(rp.product_id);
+			return {
+				id: rp.id, recipe_pos_id: rp.id, recipe_id: r.id, product_id: rp.product_id, recipe_amount: need, stock_amount: have,
+				need_fulfilled: have >= need - 1e-9 ? 1 : 0, missing_amount: Math.max(0, need - have), amount_on_shopping_list: listed,
+				need_fulfilled_with_shopping_list: have + listed >= need - 1e-9 ? 1 : 0, qu_id: rp.qu_id, costs: need * 0.9, is_nested_recipe_pos: 0,
+				ingredient_group: rp.ingredient_group, note: rp.note, recipe_variable_amount: rp.variable_amount, product_name: (product(rp.product_id) || {}).name
+			};
+		}).filter(Boolean);
+	}
+	function fulfillment()
+	{
+		const all = resolvedPositions();
+		const soon = day(5);
+		return recipes.map((r) =>
+		{
+			const mine = all.filter((x) => x.recipe_id == r.id);
+			return {
+				recipe_id: r.id, need_fulfilled: mine.every((x) => x.need_fulfilled) ? 1 : 0, need_fulfilled_with_shopping_list: mine.every((x) => x.need_fulfilled_with_shopping_list) ? 1 : 0,
+				missing_products_count: mine.filter((x) => !x.need_fulfilled).length, costs: mine.reduce((a, x) => a + x.costs, 0),
+				due_score: mine.filter((x) => entries.some((e) => e.product_id == x.product_id && e.best_before_date <= soon)).length * 10
+			};
+		});
+	}
+
+	// Grocy's chores_current: when each chore is next due, from its schedule and when it was last done
+	const choreLog = (id) => chores_log.filter((l) => l.chore_id == id && !l.undone).sort((a, b) => b.tracked_time.localeCompare(a.tracked_time));
+	const asDate = (t) => new Date(t.replace(' ', 'T'));
+	const DAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+	function nextDue(c)
+	{
+		if (c.period_type === 'manually') return '2999-12-31 23:59:59';
+		const last = choreLog(c.id)[0];
+		const start = asDate(c.start_date);
+		const from = last ? asDate(last.tracked_time) : null;
+		const n = parseInt(c.period_interval, 10) || 1;
+		let d;
+		if (!from) d = new Date(start);
+		else if (c.period_type === 'hourly') d = new Date(from.getTime() + n * 3600000);
+		else if (c.period_type === 'daily') { d = new Date(from); d.setDate(d.getDate() + n); d.setHours(start.getHours(), start.getMinutes(), 0, 0); }
+		else if (c.period_type === 'weekly')
+		{
+			const on = String(c.period_config).split(',');
+			d = new Date(from);
+			d.setDate(d.getDate() + 1 + (n - 1) * 7);
+			for (let i = 0; i < 7 && !on.includes(DAYS[d.getDay()]); i++) d.setDate(d.getDate() + 1);
+		}
+		else if (c.period_type === 'monthly') { d = new Date(from.getFullYear(), from.getMonth() + n, c.period_days || 1); }
+		else if (c.period_type === 'yearly') { d = new Date(from); d.setFullYear(d.getFullYear() + n); }
+		else
+		{
+			// Adaptive: the average gap between the times it was done
+			const log = choreLog(c.id);
+			const gap = log.length > 1 ? (asDate(log[0].tracked_time) - asDate(log[log.length - 1].tracked_time)) / (log.length - 1) : 14 * 86400000;
+			d = new Date(from.getTime() + gap);
+		}
+		if (c.track_date_only == 1 || c.period_type !== 'hourly' && c.period_type !== 'daily') d.setHours(0, 0, 0, 0);
+		if (c.rollover == 1 && d < new Date(day(0) + 'T00:00:00')) return day(0) + ' 00:00:00';
+		return stamp(d);
+	}
+	function choresCurrent()
+	{
+		return chores.map((c) =>
+		{
+			const last = choreLog(c.id)[0];
+			const who = users.find((u) => u.id == c.next_execution_assigned_to_user_id) || null;
+			return {
+				id: c.id, chore_id: c.id, chore_name: c.name, last_tracked_time: last ? last.tracked_time : null, track_date_only: c.track_date_only,
+				next_estimated_execution_time: nextDue(c), next_execution_assigned_to_user_id: c.next_execution_assigned_to_user_id, is_rescheduled: 0, is_reassigned: 0,
+				next_execution_assigned_user: who
+			};
+		});
+	}
+	// Whose turn is next: the next in the list, or whoever did it least
+	function assignNext(c)
+	{
+		const ids = String(c.assignment_config || '').split(',').filter(Boolean).map(Number);
+		if (c.assignment_type === 'no-assignment' || !ids.length) { c.next_execution_assigned_to_user_id = null; return; }
+		const counts = ids.map((id) => chores_log.filter((l) => l.chore_id == c.id && !l.undone && l.done_by_user_id == id).length);
+		if (c.assignment_type === 'who-least-did-first') c.next_execution_assigned_to_user_id = ids[counts.indexOf(Math.min(...counts))];
+		else if (c.assignment_type === 'random') c.next_execution_assigned_to_user_id = ids[Math.floor(Math.random() * ids.length)];
+		else c.next_execution_assigned_to_user_id = ids[(ids.indexOf(c.next_execution_assigned_to_user_id) + 1) % ids.length];
 	}
 
 	function details(id)
@@ -305,6 +450,7 @@
 			const [f, dir] = order.split(':');
 			rows = rows.slice().sort((a, b) => String(a[f]).localeCompare(String(b[f]), undefined, { numeric: true }) * (dir === 'desc' ? -1 : 1));
 		}
+		if (params.get('limit')) rows = rows.slice(parseInt(params.get('offset') || 0, 10), parseInt(params.get('offset') || 0, 10) + parseInt(params.get('limit'), 10));
 		return rows;
 	}
 
@@ -319,7 +465,9 @@
 	}
 
 	const tables = {
-		locations, product_groups, quantity_units, shopping_lists, recipes, meal_plan_sections, products, product_barcodes, userfields,
+		locations, product_groups, quantity_units, shopping_lists, recipes, recipes_pos, quantity_unit_conversions_resolved, meal_plan_sections, products, product_barcodes, userfields,
+		get recipes_pos_resolved() { return resolvedPositions(); },
+		chores, chores_log, users, userentities, userobjects,
 		get stock() { return entries; },
 		get shopping_list() { return shopping_list; },
 		get meal_plan() { return meal_plan; }
@@ -353,7 +501,21 @@
 			if (path === '/user') return [{ id: 1, username: 'demo', display_name: 'Demo' }];
 			if (path === '/stock') return currentStock();
 			if (path === '/stock/volatile') return { missing_products: missing(), due_products: [], overdue_products: [], expired_products: [] };
-			if (path === '/recipes/fulfillment') return fulfillment;
+			if (path === '/recipes/fulfillment') return fulfillment();
+			if (path === '/chores') return choresCurrent();
+			if (path === '/users') return users;
+			if ((m = path.match(/^\/chores\/(\d+)$/)))
+			{
+				const c = chores.find((x) => x.id == m[1]);
+				if (!c) throw err(400, 'Chore does not exist');
+				const log = choreLog(c.id).filter((l) => !l.skipped);
+				const span = log.length > 1 ? (asDate(log[0].tracked_time) - asDate(log[log.length - 1].tracked_time)) / 3600000 / (log.length - 1) : null;
+				return {
+					chore: withUserfields('chores', c), last_tracked: log[0] ? log[0].tracked_time : null, track_count: log.length,
+					last_done_by: log[0] ? users.find((u) => u.id == log[0].done_by_user_id) : null, next_estimated_execution_time: nextDue(c),
+					average_execution_frequency_hours: span ? Math.round(span) : null
+				};
+			}
 			if ((m = path.match(/^\/stock\/products\/by-barcode\/(.+)$/))) return details(byBarcode(decodeURIComponent(m[1])).id);
 			if ((m = path.match(/^\/stock\/products\/(\d+)\/entries$/))) return entries.filter((e) => e.product_id == m[1] && e.amount > 0);
 			if ((m = path.match(/^\/stock\/products\/(\d+)\/printlabel$/))) return null;
@@ -362,7 +524,7 @@
 			if ((m = path.match(/^\/stock\/locations\/(\d+)\/entries$/))) return entries.filter((e) => e.location_id == m[1] && e.amount > 0);
 			if (path.startsWith('/stock/barcodes/external-lookup/')) return null;
 			if (path === '/objects/stock_current_locations') return stockLocations();
-			if ((m = path.match(/^\/userfields\/(\w+)\/(\d+)$/))) return Object.assign({}, ufValues.get(m[1] + ':' + m[2]) || {});
+			if ((m = path.match(/^\/userfields\/([\w-]+)\/(\d+)$/))) return Object.assign({}, ufValues.get(m[1] + ':' + m[2]) || {});
 			if ((m = path.match(/^\/objects\/(\w+)\/(\d+)$/)) && tables[m[1]])
 			{
 				const row = tables[m[1]].find((r) => r.id == m[2]);
@@ -396,6 +558,50 @@
 				else shopping_list.push({ id: nextShop++, shopping_list_id: body.list_id || 1, product_id: body.product_id, amount: body.product_amount || 1, done: 0, note: body.note || null, qu_id: p.qu_id_purchase });
 				return null;
 			}
+			if ((m = path.match(/^\/chores\/(\d+)\/execute$/)))
+			{
+				const c = chores.find((x) => x.id == m[1]);
+				if (!c) throw err(400, 'Chore does not exist');
+				if (body.skipped && c.period_type === 'manually') throw err(400, 'Chores without a schedule can\'t be skipped');
+				if (c.consume_product_on_execution == 1 && !body.skipped)
+				{
+					if (stockOf(c.product_id) < c.product_amount) throw err(400, 'Chore has a product to consume on execution of which not enough is in stock');
+					book(c.product_id, 'consume', { amount: c.product_amount });
+				}
+				const t = body.tracked_time ? (body.tracked_time.length === 10 ? body.tracked_time + ' 00:00:00' : body.tracked_time) : stamp(new Date());
+				const row = { id: nextChoreLog++, chore_id: c.id, tracked_time: c.track_date_only == 1 ? t.slice(0, 10) + ' 00:00:00' : t, done_by_user_id: body.done_by || 1, skipped: body.skipped ? 1 : 0, undone: 0 };
+				chores_log.push(row);
+				assignNext(c);
+				return row;
+			}
+			if ((m = path.match(/^\/chores\/executions\/(\d+)\/undo$/)))
+			{
+				const l = chores_log.find((x) => x.id == m[1] && !x.undone);
+				if (!l) throw err(400, 'Execution does not exist or was already undone');
+				l.undone = 1;
+				return null;
+			}
+			if (path === '/chores/executions/calculate-next-assignments')
+			{
+				for (const c of chores.filter((x) => !body.chore_id || x.id == body.chore_id)) if (!c.next_execution_assigned_to_user_id || !String(c.assignment_config).split(',').includes(String(c.next_execution_assigned_to_user_id))) assignNext(c);
+				return null;
+			}
+			if ((m = path.match(/^\/recipes\/(\d+)\/consume$/)))
+			{
+				const mine = resolvedPositions().filter((x) => x.recipe_id == m[1]);
+				const short = mine.find((x) => !x.need_fulfilled);
+				if (short) throw err(400, `There are not enough ${product(short.product_id).name} in stock`);
+				for (const x of mine) book(x.product_id, 'consume', { amount: x.recipe_amount });
+				return null;
+			}
+			if ((m = path.match(/^\/recipes\/(\d+)\/add-not-fulfilled-products-to-shoppinglist$/)))
+			{
+				for (const x of resolvedPositions().filter((y) => y.recipe_id == m[1] && !y.need_fulfilled_with_shopping_list))
+				{
+					shopping_list.push({ id: nextShop++, shopping_list_id: 1, product_id: x.product_id, amount: Math.ceil(x.missing_amount - x.amount_on_shopping_list), done: 0, note: null, qu_id: product(x.product_id).qu_id_purchase });
+				}
+				return null;
+			}
 			if (path === '/stock/shoppinglist/add-missing-products')
 			{
 				for (const mp of missing())
@@ -422,7 +628,10 @@
 					shopping_list: { done: 0, product_id: null, qu_id: null, shopping_list_id: 1 },
 					meal_plan: { done: 0, note: null, recipe_id: null, product_id: null, section_id: -1 },
 					locations: { active: 1, is_freezer: 0 },
-					product_groups: { active: 1 }
+					product_groups: { active: 1 },
+					chores: { active: 1, rollover: 0, next_execution_assigned_to_user_id: null },
+					recipes: { type: 'normal', base_servings: 1, desired_servings: 1, description: '', picture_file_name: null },
+					recipes_pos: { note: null, ingredient_group: null, variable_amount: null, only_check_single_unit_in_stock: 0, not_check_stock_fulfillment: 0, price_factor: 1 }
 				}[t] || {};
 				const row = Object.assign({}, defaults, body, { id: t === 'shopping_list' ? nextShop++ : t === 'meal_plan' ? nextMeal++ : nextId(t) });
 				if (t === 'shopping_list') shopping_list.push(row);
@@ -436,7 +645,7 @@
 		{
 			if (path.startsWith('/files/')) return null;
 			if ((m = path.match(/^\/user\/settings\/(\w+)$/))) { userSettings[m[1]] = body.value; return null; }
-			if ((m = path.match(/^\/userfields\/(\w+)\/(\d+)$/)))
+			if ((m = path.match(/^\/userfields\/([\w-]+)\/(\d+)$/)))
 			{
 				const k = m[1] + ':' + m[2];
 				ufValues.set(k, Object.assign(ufValues.get(k) || {}, body));
@@ -470,6 +679,12 @@
 				const rows = tables[t];
 				const i = rows.findIndex((r) => r.id == m[2]);
 				if (i >= 0) rows.splice(i, 1);
+				if (t === 'chores') for (let j = chores_log.length - 1; j >= 0; j--) if (chores_log[j].chore_id == m[2]) chores_log.splice(j, 1);
+				if (t === 'recipes')
+				{
+					for (let j = recipes_pos.length - 1; j >= 0; j--) if (recipes_pos[j].recipe_id == m[2]) recipes_pos.splice(j, 1);
+					meal_plan = meal_plan.filter((x) => !(x.type === 'recipe' && x.recipe_id == m[2]));
+				}
 				if (t === 'products')
 				{
 					entries = entries.filter((e) => e.product_id != m[2]);

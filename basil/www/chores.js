@@ -1,0 +1,458 @@
+/* Basil Web: Chores, a page past the tabs (More on phones, the side menu on wider screens).
+ * Grocy's chores by when they're due, marked done (with undo), skipped or done at another time,
+ * and added or edited with their schedule, whose turn it is, and a product used up each time.
+ * Loaded after app.js (the shared core, Basil) and stock.js. */
+(function (B)
+{
+	'use strict';
+	const { C, S, LINKS, U, flag, get, post, put, del, esc, $, nf, icon, thumb, parseDay, today, daysUntil, fmtDay,
+		topbar, renderView, renderNav, openSheet, closeSheet, toast, actions, confirmDialog, dialog, dateDialog } = B;
+
+	const NEVER = '2999';
+	const DAYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
+	const dayShort = (d) => new Date(2024, 0, 1 + DAYS.indexOf(d)).toLocaleDateString(C.locale, { weekday: 'short' });
+
+	// ---------------------------------------------------------------- loading
+
+	S.data.chores = S.data.chores || [];
+	S.data.choreDefs = S.data.choreDefs || [];
+	S.data.users = S.data.users || null;
+
+	// What's due is light and feeds the side menu's count, so it loads with every sync
+	async function loadChores()
+	{
+		const [current, defs] = await Promise.all([get('/chores'), get('/objects/chores')]);
+		S.data.chores = current;
+		S.data.choreDefs = defs;
+		if (S.data.users === null)
+		{
+			// Listing users needs Grocy's user admin permission; without it, assignment shows names Grocy sends with each chore
+			S.data.users = await get('/users').catch(() => []);
+			if (C.userId == null) C.userId = await get('/user').then((u) => (Array.isArray(u) ? u[0] : u).id).catch(() => null);
+		}
+	}
+	B.loaders.push(() => (flag('CHORES') ? loadChores().catch(() => {}) : Promise.resolve()));
+
+	const defOf = (id) => S.data.choreDefs.find((d) => d.id == id);
+	const currentOf = (id) => S.data.chores.find((c) => c.chore_id == id);
+	const userName = (u) => (u ? u.display_name || [u.first_name, u.last_name].filter(Boolean).join(' ') || u.username : '');
+	const userById = (id) => (S.data.users || []).find((u) => u.id == id);
+	const soonDays = () => parseInt(C.userSettings.chores_due_soon_days || 5, 10);
+
+	// ---------------------------------------------------------------- when
+
+	const asDate = (s) => new Date(String(s).replace(' ', 'T'));
+	const scheduled = (c) => !!c.next_estimated_execution_time && !String(c.next_estimated_execution_time).startsWith(NEVER);
+	const timeText = (d) => d.toLocaleTimeString(C.locale, { hour: 'numeric', minute: '2-digit' });
+
+	// When a chore is next due, as words and how urgent: red past due, warn today and soon
+	function dueOf(c)
+	{
+		if (!scheduled(c)) return { level: 'none', label: 'No schedule', rank: 4 };
+		const at = asDate(c.next_estimated_execution_time);
+		const days = daysUntil(c.next_estimated_execution_time);
+		const dateOnly = c.track_date_only == 1 || /00:00:00$/.test(c.next_estimated_execution_time);
+		if (days < 0) return { level: 'red', label: days === -1 ? 'Due yesterday' : `${-days} days overdue`, rank: 0, days };
+		if (days === 0)
+		{
+			if (!dateOnly && at < new Date()) return { level: 'red', label: `Overdue since ${timeText(at)}`, rank: 0, days };
+			return { level: 'warn', label: dateOnly ? 'Due today' : `Due today at ${timeText(at)}`, rank: 1, days };
+		}
+		const label = days === 1 ? 'Due tomorrow' : days < 7 ? `Due ${at.toLocaleDateString(C.locale, { weekday: 'long' })}` : `Due ${fmtDay(at)}`;
+		return { level: days <= soonDays() ? 'warn' : 'ok', label: label + (dateOnly ? '' : ` at ${timeText(at)}`), rank: days <= soonDays() ? 2 : 3, days };
+	}
+
+	function scheduleText(d)
+	{
+		if (!d) return '';
+		const n = parseInt(d.period_interval, 10) || 1;
+		const every = (one, many) => (n === 1 ? `Every ${one}` : `Every ${n} ${many}`);
+		switch (d.period_type)
+		{
+			case 'hourly': return every('hour', 'hours');
+			case 'daily': return every('day', 'days');
+			case 'weekly':
+			{
+				const on = String(d.period_config || '').split(',').filter((x) => DAYS.includes(x));
+				return every('week', 'weeks') + (on.length ? ' on ' + on.map(dayShort).join(', ') : '');
+			}
+			case 'monthly': return every('month', 'months') + (d.period_days ? ` on the ${ordinal(d.period_days)}` : '');
+			case 'yearly': return every('year', 'years');
+			case 'adaptive': return 'As often as it’s usually done';
+			default: return 'No schedule';
+		}
+	}
+
+	function ordinal(n)
+	{
+		n = parseInt(n, 10);
+		const s = ['th', 'st', 'nd', 'rd'], v = n % 100;
+		return n + (s[(v - 20) % 10] || s[v] || s[0]);
+	}
+
+	function agoText(s)
+	{
+		if (!s) return 'Never done';
+		const d = -daysUntil(s);
+		return d <= 0 ? 'Done today' : d === 1 ? 'Done yesterday' : d < 30 ? `Done ${d} days ago` : `Done ${fmtDay(asDate(s))}`;
+	}
+
+	const turnOf = (c) => c.next_execution_assigned_user ? userName(c.next_execution_assigned_user) : userName(userById(c.next_execution_assigned_to_user_id));
+	const mine = (c) => C.userId != null && c.next_execution_assigned_to_user_id == C.userId;
+
+	// Due now: overdue and due today, for the side menu
+	const dueNow = () => S.data.chores.filter((c) => { const d = defOf(c.chore_id); return (!d || d.active != 0) && dueOf(c).rank <= 1; }).length;
+
+	// ---------------------------------------------------------------- the page
+
+	const GROUPS = [
+		{ rank: 0, label: 'Overdue', icon: 'alert' },
+		{ rank: 1, label: 'Today', icon: 'clock' },
+		{ rank: 2, label: 'Due soon', icon: 'calendar' },
+		{ rank: 3, label: 'Later', icon: 'calendar' },
+		{ rank: 4, label: 'Whenever', icon: 'home' }
+	];
+
+	function renderChores(v)
+	{
+		const all = S.data.chores.filter((c) => { const d = defOf(c.chore_id); return !d || d.active != 0; });
+		const assigned = all.some((c) => c.next_execution_assigned_to_user_id);
+		const onlyMine = S.ui.choresMine && assigned;
+		const shown = (onlyMine ? all.filter(mine) : all).map((c) => ({ c, due: dueOf(c) }))
+			.sort((a, b) => a.due.rank - b.due.rank || String(a.c.next_estimated_execution_time).localeCompare(String(b.c.next_estimated_execution_time)) || a.c.chore_name.localeCompare(b.c.chore_name));
+		v.innerHTML = `
+			${topbar('Chores', LINKS ? `<a class="icon-btn" href="${U('/choresoverview')}" title="Chores in Grocy">${icon('external')}</a>` : '')}
+			<div class="scroller" style="margin-bottom:12px">
+				<button class="chip" data-act="chore-edit" data-id="">${icon('plus')}Add chore</button>
+				${assigned ? `<button class="chip ${onlyMine ? '' : 'on'}" data-act="chores-mine" data-id="">Everyone’s</button><button class="chip ${onlyMine ? 'on' : ''}" data-act="chores-mine" data-id="1">My turn</button>` : ''}
+			</div>
+			${shown.length ? GROUPS.map((g) =>
+			{
+				const rows = shown.filter((x) => x.due.rank === g.rank);
+				if (!rows.length) return '';
+				return `<div class="section-label">${esc(g.label)} <span class="n">${rows.length}</span></div><div class="grid" style="margin-bottom:18px">${rows.map(choreCard).join('')}</div>`;
+			}).join('')
+			: all.length ? `<div class="empty">${icon('checkCircle')}<b>Nothing is your turn</b><div>Everyone’s chores are under Everyone’s.</div></div>`
+			: `<div class="empty">${icon('home')}<b>No chores in Grocy yet</b><div>Add the jobs that come round again, like watering plants or changing the bed, and Basil shows when each is due.</div></div>`}`;
+	}
+
+	function choreCard({ c, due })
+	{
+		const d = defOf(c.chore_id);
+		const turn = turnOf(c);
+		return `
+			<div class="card shop-item chore-card ${due.rank === 0 ? 'bad' : ''}" data-act="chore" data-id="${c.chore_id}" role="button">
+				<button class="check" data-act="chore-done" data-id="${c.chore_id}" aria-label="Done" title="Mark done">${icon('check')}</button>
+				<div class="body">
+					<div class="title">${esc(c.chore_name || (d && d.name) || 'Chore')}</div>
+					<div class="meta">${esc([scheduleText(d), agoText(c.last_tracked_time)].filter(Boolean).join(' • '))}</div>
+					<span class="tag ${due.level === 'red' ? 'red' : due.level === 'warn' ? 'amber' : ''}">${esc(due.label)}</span>
+					${turn ? `<span class="tag ${mine(c) ? 'green' : ''}">${icon('user', 'tiny')}${esc(mine(c) ? 'Your turn' : turn + '’s turn')}</span>` : ''}
+				</div>
+			</div>`;
+	}
+
+	// ---------------------------------------------------------------- one chore
+
+	async function openChore(id)
+	{
+		const d = defOf(id);
+		const c = currentOf(id);
+		if (!d && !c) return;
+		const sheet = openSheet(`<div class="grab"></div><h2>${esc((d || {}).name || c.chore_name)}</h2><div class="skeleton"></div>`);
+		sheet.classList.add('chore-sheet');
+		sheet.dataset.chore = id;
+		await fillChore(sheet, id);
+	}
+
+	async function fillChore(sheet, id)
+	{
+		let details = {}, log = [];
+		try
+		{
+			[details, log] = await Promise.all([
+				get(`/chores/${id}`),
+				get(`/objects/chores_log?query[]=chore_id=${id}&query[]=undone=0&order=tracked_time:desc&limit=6`).catch(() => [])
+			]);
+		}
+		catch (e) { /* the list's own details still show */ }
+		if (!sheet.isConnected) return;
+		const d = defOf(id) || details.chore || {};
+		const c = currentOf(id) || {};
+		const due = dueOf(c);
+		const turn = turnOf(c);
+		const p = d.consume_product_on_execution == 1 && d.product_id ? S.data.productsById.get(String(d.product_id)) : null;
+		const avg = parseFloat(details.average_execution_frequency_hours);
+		sheet.innerHTML = `
+			<div class="grab"></div>
+			<h2>${esc(d.name || c.chore_name)}</h2>
+			<div class="chips" style="justify-content:center;margin:-4px 0 12px">
+				<span class="tag ${due.level === 'red' ? 'red' : due.level === 'warn' ? 'amber' : ''}">${esc(due.label)}</span>
+				${turn ? `<span class="tag ${mine(c) ? 'green' : ''}">${icon('user', 'tiny')}${esc(mine(c) ? 'Your turn' : turn + '’s turn')}</span>` : ''}
+			</div>
+			<div class="action-grid">
+				<button class="btn primary" data-act="chore-done" data-id="${id}">${icon('check')}Done now</button>
+				<button class="btn" data-act="chore-done-at" data-id="${id}">${icon('editDate')}Done another day</button>
+				${scheduled(c) ? `<button class="btn" data-act="chore-skip" data-id="${id}">${icon('chevR')}Skip this time</button>` : ''}
+				<button class="btn" data-act="chore-edit" data-id="${id}">${icon('pencil')}Edit</button>
+			</div>
+			${d.description ? `<div class="card recipe-steps" style="margin-top:14px">${esc(B.htmlToText(d.description))}</div>` : ''}
+			<div class="section-label" style="margin-top:16px">Schedule</div>
+			<div class="ingredients">
+				<div class="ingredient ok"><span class="mark">${icon('calendar', 'tiny')}</span><span class="what"><b>${esc(scheduleText(d))}</b>${scheduled(c) ? `<small>Next: ${esc(asDate(c.next_estimated_execution_time).toLocaleDateString(C.locale, { weekday: 'long', month: 'short', day: 'numeric' }))}</small>` : ''}</span></div>
+				<div class="ingredient ok"><span class="mark">${icon('checks', 'tiny')}</span><span class="what"><b>${esc(agoText(c.last_tracked_time || details.last_tracked))}</b><small>${esc([details.track_count ? `${nf.format(details.track_count)} time${details.track_count == 1 ? '' : 's'} in all` : '', details.last_done_by ? `last by ${userName(details.last_done_by)}` : '', avg ? `about every ${avg >= 48 ? `${nf.format(Math.round(avg / 24))} days` : `${nf.format(Math.round(avg))} hours`}` : ''].filter(Boolean).join(' · '))}</small></span></div>
+				${p ? `<div class="ingredient ok"><span class="mark">${icon('stock', 'tiny')}</span><span class="what"><b>Uses ${esc(B.amountText(parseFloat(d.product_amount) || 1, p.qu_id_stock))} of ${esc(p.name)}</b><small>Taken from stock each time it’s done</small></span></div>` : ''}
+			</div>
+			${log.length ? `<div class="section-label" style="margin-top:16px">Recently</div>
+			<div class="ingredients">${log.map((l, i) => `
+				<div class="ingredient ok"><span class="mark">${icon(l.skipped == 1 ? 'chevR' : 'check', 'tiny')}</span>
+					<span class="what"><b>${esc(asDate(l.tracked_time).toLocaleDateString(C.locale, { weekday: 'short', month: 'short', day: 'numeric' }))}${String(l.tracked_time).endsWith('00:00:00') ? '' : ' · ' + esc(timeText(asDate(l.tracked_time)))}</b><small>${esc([l.skipped == 1 ? 'Skipped' : 'Done', userName(userById(l.done_by_user_id))].filter(Boolean).join(' by '))}</small></span>
+					${i === 0 ? `<button class="btn ghost" data-act="chore-undo" data-id="${l.id}" data-chore="${id}">${icon('undo')}Undo</button>` : ''}
+				</div>`).join('')}</div>` : ''}`;
+	}
+
+	function redrawAll(id)
+	{
+		renderNav();
+		if (S.route === 'chores') renderView();
+		const sheet = $('.sheet.open.chore-sheet');
+		if (sheet && sheet.dataset.chore == id) fillChore(sheet, id);
+	}
+
+	// Done now, on another day, or skipped; each can be undone from the toast
+	async function track(id, opts)
+	{
+		const d = defOf(id) || {};
+		const c = currentOf(id) || {};
+		const name = d.name || c.chore_name || 'Chore';
+		const body = {};
+		if (opts && opts.at) body.tracked_time = opts.at;
+		if (opts && opts.skip) body.skipped = true;
+		// Mark the card done straight away; Grocy's answer brings the next due date
+		const box = document.querySelector(`.chore-card [data-act="chore-done"][data-id="${id}"]`);
+		if (box && !(opts && opts.skip)) box.classList.add('on');
+		let log;
+		try { log = await post(`/chores/${id}/execute`, body); }
+		catch (e)
+		{
+			if (box) box.classList.remove('on');
+			return toast(/not enough/i.test(e.message) ? `There isn’t enough ${(S.data.productsById.get(String(d.product_id)) || {}).name || 'of its product'} in stock for ${name}.` : e.message, { error: true });
+		}
+		B.flutter();
+		await loadChores().catch(() => {});
+		if (d.consume_product_on_execution == 1 && !(opts && opts.skip)) B.loadStock().catch(() => {});
+		const next = currentOf(id);
+		const when = next && scheduled(next) ? ' · ' + dueOf(next).label.replace(/^Due/, 'next due').replace(/^(\d)/, 'next $1') : '';
+		toast(`${opts && opts.skip ? 'Skipped' : 'Done'}: ${name}${when}`, { action: log && log.id ? 'Undo' : null, onAction: () => undo(log.id, id) });
+		redrawAll(id);
+	}
+
+	async function undo(logId, id)
+	{
+		try
+		{
+			await post(`/chores/executions/${logId}/undo`);
+			toast('Undone');
+		}
+		catch (e) { toast(e.message, { error: true }); }
+		await loadChores().catch(() => {});
+		redrawAll(id);
+	}
+
+	async function doneAt(id)
+	{
+		const day = await dateDialog({ title: 'When was it done?', start: B.iso(today()), ok: 'Done' });
+		if (!day) return;
+		if (daysUntil(day) > 0) return toast('That day hasn’t come yet.', { error: true });
+		const d = defOf(id) || {};
+		// A past day counts at noon unless Grocy only keeps the day
+		await track(id, { at: d.track_date_only == 1 || daysUntil(day) === 0 ? `${day} ${daysUntil(day) === 0 ? new Date().toTimeString().slice(0, 8) : '00:00:00'}` : `${day} 12:00:00` });
+	}
+
+	// ---------------------------------------------------------------- adding and editing
+
+	const SCHEDULES = [
+		{ id: 'manually', label: 'No schedule' },
+		{ id: 'daily', label: 'Days', unit: ['day', 'days'] },
+		{ id: 'weekly', label: 'Weeks', unit: ['week', 'weeks'] },
+		{ id: 'monthly', label: 'Months', unit: ['month', 'months'] },
+		{ id: 'yearly', label: 'Years', unit: ['year', 'years'] },
+		{ id: 'hourly', label: 'Hours', unit: ['hour', 'hours'] },
+		{ id: 'adaptive', label: 'Learn it', sub: 'Due as often as it’s been done so far' }
+	];
+	const TURNS = [
+		{ id: 'no-assignment', label: 'No one' },
+		{ id: 'in-alphabetical-order', label: 'Take turns' },
+		{ id: 'who-least-did-first', label: 'Whoever did it least' },
+		{ id: 'random', label: 'Random' }
+	];
+
+	const localNow = () => { const d = new Date(); d.setSeconds(0, 0); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); };
+
+	function openEditor(id)
+	{
+		const d = id ? defOf(id) : null;
+		if (id && !d) return;
+		const st = {
+			name: d ? d.name : '', description: d ? B.htmlToText(d.description) : '',
+			period_type: d ? d.period_type || 'manually' : 'weekly', interval: d ? parseInt(d.period_interval, 10) || 1 : 1,
+			days: d ? String(d.period_config || '').split(',').filter((x) => DAYS.includes(x)) : [DAYS[(new Date().getDay() + 6) % 7]],
+			dom: d && d.period_type === 'monthly' ? parseInt(d.period_days, 10) || 1 : new Date().getDate(),
+			start: d && d.start_date ? String(d.start_date).replace(' ', 'T').slice(0, 16) : localNow(),
+			dateOnly: d ? d.track_date_only == 1 : true, rollover: d ? d.rollover == 1 : false,
+			turn: d ? d.assignment_type || 'no-assignment' : 'no-assignment', who: d ? String(d.assignment_config || '').split(',').filter(Boolean) : [],
+			consume: d ? d.consume_product_on_execution == 1 : false, productId: d && d.product_id ? String(d.product_id) : '', amount: d ? parseFloat(d.product_amount) || 1 : 1
+		};
+		const users = S.data.users || [];
+		const sheet = openSheet('');
+		sheet.classList.add('chore-edit');
+		sheet.dataset.chore = id || '';
+		sheet._st = st;
+		const draw = () =>
+		{
+			const sch = SCHEDULES.find((x) => x.id === st.period_type) || SCHEDULES[0];
+			const p = S.data.productsById.get(st.productId);
+			const keep = sheet.scrollTop;
+			sheet.innerHTML = `
+				<div class="grab"></div>
+				<div class="edit-head">
+					<span class="thumb lg emoji">${icon('home')}</span>
+					<div><h2 style="margin:0">${d ? 'Edit chore' : 'Add chore'}</h2>${d ? `<div class="muted">${esc(d.name)}</div>` : ''}</div>
+					${d ? `<button class="icon-btn danger" data-act="chore-delete" data-id="${id}" title="Delete chore">${icon('trash')}</button>` : ''}
+				</div>
+				<div class="field"><label>Name</label><input data-f="name" value="${esc(st.name)}" maxlength="120" placeholder="Water the plants"></div>
+				<label class="dlg-label">Repeats every</label>
+				<div class="chips" data-pick="period_type">${SCHEDULES.map((x) => `<button type="button" class="chip ${x.id === st.period_type ? 'on' : ''}" data-v="${x.id}">${esc(x.label)}</button>`).join('')}</div>
+				${sch.unit ? `<div class="stepper small"><div class="what"><div class="big">Every ${st.interval === 1 ? sch.unit[0] : `${st.interval} ${sch.unit[1]}`}</div><div class="muted">${esc(sch.id === 'daily' || sch.id === 'yearly' || sch.id === 'hourly' ? 'Counted from the start below' : 'After it was last due')}</div></div>
+					<button type="button" class="round" data-step="-1" ${st.interval > 1 ? '' : 'disabled'}>${icon('minus')}</button><button type="button" class="round" data-step="1">${icon('plus')}</button></div>` : sch.sub ? `<p class="faint">${esc(sch.sub)}</p>` : '<p class="faint">It’s done when it’s done; Basil lists it under Whenever.</p>'}
+				${st.period_type === 'weekly' ? `<label class="dlg-label">On</label><div class="chips" data-multi="days">${DAYS.map((x) => `<button type="button" class="chip ${st.days.includes(x) ? 'on' : ''}" data-v="${x}">${esc(dayShort(x))}</button>`).join('')}</div>` : ''}
+				${st.period_type === 'monthly' ? `<div class="field"><label>Day of the month</label><input type="number" min="1" max="31" inputmode="numeric" data-f="dom" value="${st.dom}"></div>` : ''}
+				${st.period_type !== 'manually' ? `<div class="field"><label>Starting</label><input type="${st.dateOnly ? 'date' : 'datetime-local'}" data-f="start" value="${esc(st.dateOnly ? st.start.slice(0, 10) : st.start)}"></div>` : ''}
+				<label class="switch"><input type="checkbox" data-f="dateOnly" ${st.dateOnly ? 'checked' : ''}><span>Just the day<small>Keep the day it was done, not the time</small></span></label>
+				${st.period_type !== 'manually' ? `<label class="switch"><input type="checkbox" data-f="rollover" ${st.rollover ? 'checked' : ''}><span>Never overdue<small>A missed day moves the due date to today instead</small></span></label>` : ''}
+				${users.length > 1 ? `<label class="dlg-label">Whose turn</label>
+				<div class="chips" data-pick="turn">${TURNS.map((x) => `<button type="button" class="chip ${x.id === st.turn ? 'on' : ''}" data-v="${x.id}">${esc(x.label)}</button>`).join('')}</div>
+				${st.turn !== 'no-assignment' ? `<div class="chips" data-multi="who">${users.map((u) => `<button type="button" class="chip ${st.who.includes(String(u.id)) ? 'on' : ''}" data-v="${u.id}">${icon('user')}${esc(userName(u))}</button>`).join('')}</div>` : ''}` : ''}
+				<label class="switch"><input type="checkbox" data-f="consume" ${st.consume ? 'checked' : ''}><span>Uses up a product<small>Takes it out of stock each time the chore is done</small></span></label>
+				${st.consume ? `<div class="field-grid">
+					<div class="field"><label>Product</label><input data-q autocomplete="off" placeholder="Search products" value="${esc(p ? p.name : '')}"></div>
+					<div class="field"><label>Amount${p ? ` (${esc(B.quName(p.qu_id_stock, 2))})` : ''}</label><input type="number" min="0" step="any" inputmode="decimal" data-f="amount" value="${st.amount}"></div>
+				</div><div class="suggest static" data-sugg></div>` : ''}
+				<div class="field"><label>Notes</label><textarea data-f="description" rows="3" placeholder="How it’s done, where things are">${esc(st.description)}</textarea></div>
+				<div class="dlg-btns"><button type="button" class="btn" data-act="close-sheet">Cancel</button><button type="button" class="btn primary" data-act="chore-save" data-id="${id || ''}">${d ? 'Save changes' : 'Add chore'}</button></div>`;
+			sheet.scrollTop = keep;
+		};
+		sheet._draw = draw;
+		draw();
+		sheet.addEventListener('click', (e) =>
+		{
+			const pick = e.target.closest('[data-pick] [data-v]'), multi = e.target.closest('[data-multi] [data-v]'), step = e.target.closest('[data-step]'), sugg = e.target.closest('[data-pid]');
+			if (pick) st[pick.parentNode.dataset.pick] = pick.dataset.v;
+			else if (multi)
+			{
+				const k = multi.parentNode.dataset.multi;
+				st[k] = st[k].includes(multi.dataset.v) ? st[k].filter((x) => x !== multi.dataset.v) : st[k].concat(multi.dataset.v);
+			}
+			else if (step) st.interval = Math.max(1, st.interval + parseInt(step.dataset.step, 10));
+			else if (sugg) st.productId = sugg.dataset.pid;
+			else return;
+			draw();
+		});
+		sheet.addEventListener('input', (e) =>
+		{
+			const f = e.target.dataset.f;
+			if (e.target.matches('[data-q]'))
+			{
+				const term = e.target.value.trim().toLowerCase();
+				const exact = S.data.products.find((x) => x.name.toLowerCase() === term);
+				st.productId = exact ? String(exact.id) : '';
+				const hits = term && !exact ? B.rankProducts(term, S.data.products.filter((x) => !B.isParent(x)), 6) : [];
+				sheet.querySelector('[data-sugg]').innerHTML = hits.map((x) => `<button type="button" class="sugg" data-pid="${x.id}">${thumb(x, 64, 'sm')}<span>${B.mark(x.name, term)}</span></button>`).join('');
+				return;
+			}
+			if (!f) return;
+			if (f === 'dateOnly' || f === 'rollover' || f === 'consume') { st[f] = e.target.checked; draw(); }
+			else if (f === 'dom') st.dom = Math.max(1, Math.min(31, parseInt(e.target.value, 10) || 1));
+			else if (f === 'amount') st.amount = parseFloat(e.target.value) || 0;
+			else if (f === 'start') st.start = e.target.value.length === 10 ? e.target.value + st.start.slice(10) : e.target.value;
+			else st[f] = e.target.value;
+		});
+		if (!d) setTimeout(() => { const n = sheet.querySelector('[data-f="name"]'); if (n) n.focus(); }, 280);
+	}
+
+	async function saveChore(id)
+	{
+		const sheet = $('.sheet.open.chore-edit');
+		if (!sheet) return;
+		const st = sheet._st;
+		if (!st.name.trim()) return toast('Give it a name.', { error: true });
+		if (st.period_type === 'weekly' && !st.days.length) return toast('Pick at least one day of the week.', { error: true });
+		if (st.turn !== 'no-assignment' && (S.data.users || []).length > 1 && !st.who.length) return toast('Pick who takes turns.', { error: true });
+		if (st.consume && !st.productId) return toast('Pick the product it uses, or turn that off.', { error: true });
+		const start = st.start.length === 10 ? st.start + 'T00:00' : st.start;
+		const body = {
+			name: st.name.trim(), description: st.description.trim() || null, period_type: st.period_type,
+			period_interval: ['daily', 'weekly', 'monthly', 'yearly', 'hourly'].includes(st.period_type) ? st.interval : 1,
+			period_days: st.period_type === 'monthly' ? st.dom : 0,
+			period_config: st.period_type === 'weekly' ? DAYS.filter((x) => st.days.includes(x)).join(',') : '',
+			start_date: start.replace('T', ' ') + ':00', track_date_only: st.dateOnly ? 1 : 0, rollover: st.period_type !== 'manually' && st.rollover ? 1 : 0,
+			assignment_type: (S.data.users || []).length > 1 ? st.turn : 'no-assignment',
+			assignment_config: (S.data.users || []).length > 1 && st.turn !== 'no-assignment' ? st.who.join(',') : '',
+			consume_product_on_execution: st.consume ? 1 : 0, product_id: st.consume ? parseInt(st.productId, 10) : null, product_amount: st.consume ? st.amount || 1 : null
+		};
+		try
+		{
+			if (id) await put(`/objects/chores/${id}`, body);
+			else id = (await post('/objects/chores', body)).created_object_id;
+			// Whose turn it is next is worked out by Grocy after a change
+			await post('/chores/executions/calculate-next-assignments', { chore_id: parseInt(id, 10) }).catch(() => {});
+			toast(`${sheet.dataset.chore ? 'Saved' : 'Added'} ${body.name}`);
+		}
+		catch (e) { return toast(/UNIQUE/i.test(e.message) ? `There's already a chore called ${body.name}.` : e.message, { error: true }); }
+		closeSheet();
+		await loadChores().catch(() => {});
+		renderNav();
+		if (S.route === 'chores') renderView();
+	}
+
+	async function deleteChore(id)
+	{
+		const d = defOf(id);
+		if (!d || !await confirmDialog({ title: `Delete ${d.name}?`, danger: true, ok: 'Delete', icon: 'trash', body: 'The chore and the record of when it was done go from Grocy.' })) return;
+		try
+		{
+			await del(`/objects/chores/${id}`);
+			toast(`Deleted ${d.name}`);
+		}
+		catch (e) { return toast(e.message, { error: true }); }
+		closeSheet();
+		await loadChores().catch(() => {});
+		renderNav();
+		if (S.route === 'chores') renderView();
+	}
+
+	// ---------------------------------------------------------------- wiring
+
+	B.pages.push({ id: 'chores', label: 'Chores', icon: 'home', on: () => flag('CHORES'), view: renderChores, count: dueNow,
+		sub: () => { const n = dueNow(); return n ? `${n} due now` : 'What needs doing, and whose turn'; } });
+
+	B.on('route', (r) =>
+	{
+		if (r !== 'chores' || !S.loaded) return;
+		loadChores().then(() => { renderNav(); renderView(); }).catch((e) => toast(e.message, { error: true }));
+	});
+
+	Object.assign(actions, {
+		chore: (el) => openChore(el.dataset.id),
+		'chore-done': (el) => { if (el.closest('.sheet')) closeSheet(); track(el.dataset.id); },
+		'chore-done-at': (el) => doneAt(el.dataset.id),
+		'chore-skip': (el) => track(el.dataset.id, { skip: true }),
+		'chore-undo': (el) => undo(el.dataset.id, el.dataset.chore),
+		'chore-edit': (el) => { closeSheet(true); openEditor(el.dataset.id); },
+		'chore-save': (el) => saveChore(el.dataset.id),
+		'chore-delete': (el) => deleteChore(el.dataset.id),
+		'chores-mine': (el) => { S.ui.choresMine = !!el.dataset.id; renderView(); }
+	});
+
+	Object.assign(B, { loadChores, openChore });
+})(window.Basil);

@@ -34,12 +34,18 @@ unmodified Grocy server, and installs as a Home Assistant add-on next to the Gro
   pictures, drag and drop to another day or meal, and a menu to move or delete a meal. Leftovers to eat and yesterday's unfinished meals show up
   on top. **What can I make?** lists Grocy recipes you can cook from stock; with Gemini it suggests meals from
   what's expiring, with pictures, and plans them.
+* **Recipes:** Grocy's recipes with what's in stock for each, servings, **Cook it** (takes the ingredients out
+  of stock), **Missing to list**, **Plan it**, and adding or editing recipes and their ingredients.
+* **Chores:** what's overdue, due today and due soon, ticked off with undo, skipped or done another day, and
+  added or edited with their schedule, whose turn it is, and a product each one uses up.
+* **Custom entities:** a page for each of Grocy's custom entities (your own lists), with their items and fields.
 * **Shop:** the shopping list grouped by product group: tick off, remove (with undo), **Add item** (a product,
   produce or a note), **Notes**, **Add low stock**, **Clear done**, plus **Low stock** and **Expiring soon**.
 * **Gemini (optional):** fills in new products (location, group, shelf life, price, a parent product), estimates
   due dates, and suggests meals. Use your own key in the browser, or set it in the add-on.
 * **Settings:** scanning, stock, meal sections, locations and product groups, Gemini, and Grocy.
-* Dark plum and light themes. A bottom tab bar on phones, a sidebar on wider screens.
+* Dark plum and light themes. A bottom tab bar on phones (Recipes, Chores and custom entities open from More), a
+  sidebar on wider screens.
 
 ## 🛠 Installing
 
@@ -106,7 +112,7 @@ session instead of an API key. See its README.
 However you install it, Basil needs a Grocy API key:
 
 1. In Grocy, open the wrench menu › **Manage users** › **Add**, and create a *Basil* user with permissions for
-   stock, the shopping list and the meal plan. Grocy's journals then show "Basil" for what's done here, and
+   stock, the shopping list and the meal plan (and recipes and chores, to use those). Grocy's journals then show "Basil" for what's done here, and
    Basil uses this user's Grocy settings, such as *due soon days*.
 2. API keys belong to whoever creates them, so log out and log back in as *Basil*. Then open the wrench
    menu › **Manage API keys** › **Add**.
@@ -121,7 +127,7 @@ for Android scans, instead of typing the URL and key.
 | `repository.yaml` | Makes this repository a Home Assistant add-on repository |
 | `basil/` | The add-on and Docker image: `config.yaml`, `Dockerfile`, `DOCS.md`, `rootfs/` |
 | `basil/rootfs/usr/local/bin/basil-start` | Start script: picks add-on or container mode, writes nginx's site and `config.js` |
-| `basil/www/` | The web app: `index.html`, `basil.css`, `config.js`, `assets/`, `manifest.webmanifest`, and one script per part: `app.js` (core), `camera.js`, `lookup.js`, `stock.js`, `audit.js`, `shop.js`, `scan.js`, `produce.js`, `plan.js`, `ai.js`, `ideas.js`, `settings.js` |
+| `basil/www/` | The web app: `index.html`, `basil.css`, `config.js`, `assets/`, `manifest.webmanifest`, and one script per part: `app.js` (core), `camera.js`, `lookup.js`, `stock.js`, `audit.js`, `shop.js`, `scan.js`, `produce.js`, `plan.js`, `ai.js`, `ideas.js`, `recipes.js`, `chores.js`, `entities.js`, `settings.js` |
 | `basil/www/demo.html`, `mock.js` | Demo with fake data |
 | `extras/grocy-fork/` | Optional: serve it from a Grocy fork |
 

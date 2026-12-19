@@ -20,7 +20,9 @@
 	'use strict';
 
 	// Shared by the area files (stock.js, shop.js, ...), which load after this one
-	const B = window.Basil = { views: {}, loaders: [], hooks: {} };
+	// pages: screens past the tabs (Recipes, Chores, custom entities), opened from More on phones
+	// and listed in the side menu. beforeStart: loads that must finish before the first route.
+	const B = window.Basil = { views: {}, loaders: [], hooks: {}, pages: [], beforeStart: [] };
 	const on = (evt, fn) => (B.hooks[evt] = B.hooks[evt] || []).push(fn);
 	const emit = (evt, ...a) => (B.hooks[evt] || []).forEach((fn) => { try { fn(...a); } catch (e) { console.error(e); } });
 
@@ -93,7 +95,7 @@
 	const flag = (name) => C.featureFlags['GROCY_FEATURE_FLAG_' + name] !== false;
 	C.dueSoonDays = parseInt(C.userSettings.stock_due_soon_days || 5, 10);
 	const NEVER = '2999-12-31';
-	const VERSION = '0.4.18';
+	const VERSION = '0.5.0';
 
 	// ---------------------------------------------------------------- this device's settings
 	// Kept in this browser, like the Android app keeps them on the device
@@ -1057,9 +1059,8 @@
 		{ id: 'more', label: 'More', icon: 'grid', on: true }
 	].filter((n) => n.on);
 
+	// Recipes, chores and custom entities are Basil's own pages (B.pages)
 	CLASSIC = [
-		{ href: '/recipes', label: 'Recipes', sub: 'Browse and cook', icon: 'book', on: flag('RECIPES') },
-		{ href: '/choresoverview', label: 'Chores', sub: 'What needs doing', icon: 'home', on: flag('CHORES') },
 		{ href: '/tasks', label: 'Tasks', sub: 'To-dos', icon: 'tasks', on: flag('TASKS') },
 		{ href: '/batteriesoverview', label: 'Batteries', sub: 'Charge cycles', icon: 'battery', on: flag('BATTERIES') },
 		{ href: '/calendar', label: 'Calendar', sub: 'Everything by date', icon: 'calendar', on: flag('CALENDAR') },
@@ -1069,6 +1070,11 @@
 		{ href: '/stockoverview', label: 'Open Grocy', sub: 'The full Grocy interface', icon: 'external', on: true }
 	].filter((n) => n.on);
 	}
+
+	// The pages this device shows: none in Scan only
+	const pageList = () => (prefs.scanOnly ? [] : B.pages.filter((p) => !p.on || p.on()));
+	const pageOf = (id) => pageList().find((p) => p.id === id);
+	const onTab = (id) => S.route === id || (id === 'more' && !!pageOf(S.route));
 
 	function shopBadge()
 	{
@@ -1176,6 +1182,8 @@
 		side.innerHTML = `
 			<a class="brand" href="#/stock" aria-label="Basil">${brandMark()}</a>
 			${NAV.filter((n) => n.id !== 'more').map((n) => `<a class="nav-item ${S.route === n.id ? 'active' : ''}" href="#/${n.id}">${navIcon(n.icon, S.route === n.id)}<span>${n.label}</span>${n.id === 'shop' && badge ? `<span class="count">${badge}</span>` : ''}${n.id === 'plan' && S.ui.planNews ? NEWS : ''}</a>`).join('')}
+			${pageList().filter((p) => p.menu !== false).length ? `<div class="nav-sep"></div>
+			${pageList().filter((p) => p.menu !== false).map((p) => `<a class="nav-item ${S.route === p.id ? 'active' : ''}" href="#/${esc(p.id)}">${navIcon(p.icon, S.route === p.id)}<span>${esc(p.label)}</span>${p.count && p.count() ? `<span class="count">${p.count()}</span>` : ''}</a>`).join('')}` : ''}
 			${LINKS ? `<div class="nav-label">In Grocy</div>
 			${CLASSIC.slice(0, -1).map((n) => `<a class="nav-item" href="${U(n.href)}">${icon(n.icon)}<span>${n.label}</span></a>`).join('')}` : ''}
 			<div class="spacer"></div>
@@ -1184,8 +1192,8 @@
 			${LOGIN ? `<button class="nav-item" data-act="signout">${icon('logout')}<span>Sign out</span></button>` : ''}`;
 		bar.style.gridTemplateColumns = `repeat(${NAV.length}, 1fr)`;
 		bar.innerHTML = NAV.map((n) => `
-			<a class="tab ${S.route === n.id ? 'active' : ''}" href="#/${n.id}">
-				<span class="pill ${n.id === 'plan' && S.ui.planNews ? 'news' : ''}">${navIcon(n.icon, S.route === n.id)}${n.id === 'shop' && badge ? `<span class="badge">${badge}</span>` : ''}${n.id === 'plan' && S.ui.planNews ? NEWS : ''}</span>${n.label}
+			<a class="tab ${onTab(n.id) ? 'active' : ''}" href="#/${n.id}">
+				<span class="pill ${n.id === 'plan' && S.ui.planNews ? 'news' : ''}">${navIcon(n.icon, onTab(n.id))}${n.id === 'shop' && badge ? `<span class="badge">${badge}</span>` : ''}${n.id === 'plan' && S.ui.planNews ? NEWS : ''}</span>${n.label}
 			</a>`).join('');
 	}
 
@@ -1208,10 +1216,10 @@
 		const r = S.route;
 		if (!S.loaded && r !== 'more')
 		{
-			v.innerHTML = topbar(NAV.find((n) => n.id === r)?.label) + `<div class="stack">${'<div class="skeleton"></div>'.repeat(5)}</div>`;
+			v.innerHTML = topbar((NAV.find((n) => n.id === r) || pageOf(r) || {}).label) + `<div class="stack">${'<div class="skeleton"></div>'.repeat(5)}</div>`;
 			return;
 		}
-		(B.views[r] || B.views.more)(v);
+		(B.views[r] || (pageOf(r) || {}).view || B.views.more)(v);
 	}
 
 	// ---------------------------------------------------------------- sheet & toast
@@ -1303,7 +1311,7 @@
 	{
 		const r = (location.hash.replace(/^#\/?/, '') || 'stock').split('?')[0];
 		const prev = S.route;
-		S.route = NAV.some((n) => n.id === r) ? r : NAV.some((n) => n.id === 'stock') ? 'stock' : NAV[0].id;
+		S.route = NAV.some((n) => n.id === r) || pageOf(r) ? r : NAV.some((n) => n.id === 'stock') ? 'stock' : NAV[0].id;
 		emit('leave', prev, S.route);
 		closeSheet(true);
 		renderNav();
@@ -1332,7 +1340,7 @@
 		prefs, setPref, aiReady, raw, httpError, truthy, ufv, flagged, ensureUserfields,
 		productPictureUrl, shrinkImage, newPictureName, setProductPicture, uploadUserfile, choosePhoto, viewPhoto,
 		THEMES, labels, printEntry, printProduct, sound, buzz, dialog, confirmDialog, pickDialog, numberDialog, dateDialog,
-		loadScriptOnce, qrSvg, STORE_KEY, VERSION, HEADER_AUTH, authHeaders, classic: () => CLASSIC
+		loadScriptOnce, qrSvg, STORE_KEY, VERSION, HEADER_AUTH, authHeaders, classic: () => CLASSIC, pageList, pageOf
 	});
 
 	// ---------------------------------------------------------------- boot
@@ -1579,6 +1587,8 @@
 	{
 		buildNav();
 		renderShell();
+		await Promise.all(B.beforeStart.map((f) => Promise.resolve().then(f).catch((e) => console.error(e))));
+		renderNav();
 		route();
 		await ensureUserfields();
 		refresh();

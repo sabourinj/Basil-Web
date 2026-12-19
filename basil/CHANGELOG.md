@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.5.0
+
+Three of Grocy's features get Basil's own pages instead of links into Grocy. Phones keep their five tabs and open
+them from **More**; wider screens list them in the side menu.
+
+- **Recipes:** every Grocy recipe with whether you can cook it from what's in stock. Search by name or
+  ingredient, or show only those **Ready to cook**. A recipe shows its ingredients, each marked in stock, missing
+  or already on the shopping list, and its instructions. Change the servings and the amounts follow. **Cook it**
+  takes the ingredients out of stock; **Missing to list** puts what's missing on the shopping list; **Plan it**
+  puts it on the meal plan. **Add recipe** and **Edit** change the name, servings, picture, instructions and
+  ingredients (a product, an amount in any unit it converts to, a group and a note). A recipe planned on Plan
+  opens from its menu, and Plan's header links to Recipes.
+- **Chores:** Grocy's chores by when they're due: overdue, today, due soon, later and whenever. Tick one off
+  (with **Undo**), mark it done on another day, or skip it this time. A chore shows its schedule, when it was
+  last done and by whom, and its recent history. **Add chore** and **Edit** set the schedule (every so many
+  days, weeks on chosen days, months on a day of the month, years or hours, or learned from how often it's
+  done), whether it can be overdue, whose turn it is, and a product it uses up each time. **My turn** shows only
+  yours, and the side menu counts what's due now.
+- **Custom entities:** each of Grocy's custom entities (lists of your own, like warranties) gets a page of its
+  items, to add, change, search and delete, with every kind of field Grocy has: text, numbers, money, dates,
+  yes or no, choices, links, pictures and files. **Custom entities** under More adds new ones and changes their
+  fields. Those Grocy shows in its sidebar are in Basil's side menu too.
+
 ## 0.4.18
 
 - The direct port signs in with **Basil Server**'s users, as its admin page does, when Basil's Grocy URL points

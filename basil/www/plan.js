@@ -353,7 +353,7 @@
 		}).join('');
 
 		v.innerHTML = `
-			${topbar('Plan', LINKS ? `<a class="icon-btn" href="${U('/mealplan')}" title="Edit the meal plan in Grocy">${icon('external')}</a>` : '')}
+			${topbar('Plan', (B.pageOf('recipes') ? `<a class="icon-btn" href="#/recipes" title="Recipes">${icon('book')}</a>` : '') + (LINKS ? `<a class="icon-btn" href="${U('/mealplan')}" title="Edit the meal plan in Grocy">${icon('external')}</a>` : ''))}
 			<div class="week-nav" id="week-nav">
 				<button class="icon-btn" data-act="week" data-id="-1" title="Previous ${nDays}">${icon('chevL')}</button>
 				<button class="label" data-act="week-today" ${off ? '' : 'disabled'}><b>${esc(titleText)}</b><span>${esc(range)}${off ? ' · tap for today' : ''}</span></button>
@@ -478,11 +478,13 @@
 		const r = await dialog(`
 			<h3>${esc(info.title)}</h3>
 			<div class="dlg-list">
+				${m.type === 'recipe' && B.openRecipe && S.data.recipes.some((x) => x.id == m.recipe_id) ? '<button class="dlg-item" data-dlg="recipe"><span><b>Open recipe</b><small>Ingredients, cooking and instructions</small></span></button>' : ''}
 				<button class="dlg-item" data-dlg="done"><b>${m.done == 1 ? 'Mark not done' : 'Mark done'}</b></button>
 				<button class="dlg-item" data-dlg="move"><b>Change day or meal</b></button>
 				<button class="dlg-item danger" data-dlg="delete"><b>Delete</b></button>
 			</div>
 			<div class="dlg-btns"><button class="btn" data-dlg="cancel">Cancel</button></div>`);
+		if (r === 'recipe') return B.openRecipe(m.recipe_id);
 		if (r === 'done') return mealToggle(id);
 		if (r === 'move')
 		{

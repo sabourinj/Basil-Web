@@ -3704,3 +3704,93 @@ button.set-row:hover {
 	width: 26px;
 	height: 26px;
 }
+
+/* ---------- Pages past the tabs: Recipes, Chores, custom entities ---------- */
+
+.sidenav .nav-sep {
+	height: 1px;
+	background: var(--border);
+	margin: 10px 14px;
+}
+
+.recipe-card .tag,
+.chore-card .tag,
+.entity-card .tag {
+	margin-top: 4px;
+}
+
+.ingredients {
+	display: grid;
+	gap: 2px;
+	background: var(--surface);
+	border: 1px solid var(--border);
+	border-radius: var(--radius-lg);
+	padding: 4px;
+}
+
+.ingredient {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	padding: 9px 10px;
+	border-radius: 12px;
+	text-align: left;
+	width: 100%;
+	color: inherit;
+}
+
+button.ingredient:hover {
+	background: var(--surface-2);
+}
+
+.ingredient .mark {
+	width: 24px;
+	height: 24px;
+	border-radius: 50%;
+	display: grid;
+	place-items: center;
+	flex: none;
+	background: var(--accent-soft);
+	color: var(--accent);
+}
+
+.ingredient.short .mark {
+	background: var(--danger-soft);
+	color: var(--danger);
+}
+
+.ingredient .what {
+	flex: 1;
+	min-width: 0;
+}
+
+.ingredient .what b {
+	display: block;
+	font-weight: 600;
+}
+
+.ingredient small {
+	display: block;
+	font-size: 13px;
+	color: var(--text-2);
+}
+
+.ingredient small.red {
+	color: var(--danger);
+}
+
+.ingredient small.amber {
+	color: var(--warn);
+}
+
+.ingredient em {
+	font-style: normal;
+	font-weight: 600;
+	color: var(--text-2);
+	white-space: nowrap;
+}
+
+.recipe-steps {
+	white-space: pre-wrap;
+	line-height: 1.55;
+}

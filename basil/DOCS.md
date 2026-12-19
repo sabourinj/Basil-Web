@@ -29,7 +29,7 @@ If Grocy's `ssl` option is on, note that: Basil then needs `https://` in step 4.
 ### 2. Create a Basil user in Grocy (recommended)
 
 Open Grocy, then the wrench menu › **Manage users** › **Add**. Name it *Basil* and give it
-permissions for stock, the shopping list and the meal plan. Grocy's journals then show "Basil"
+permissions for stock, the shopping list, the meal plan, recipes and chores. Grocy's journals then show "Basil"
 for what's done here, and Basil uses this user's Grocy settings (such as *due soon days*).
 
 ### 3. Create an API key for that user
@@ -57,7 +57,7 @@ you installed Grocy from a different repository, its name is shown on the add-on
 ### Links to Grocy (optional)
 
 Home Assistant has no address for a page inside another add-on's panel, so by default Basil
-shows no links to Grocy's own pages (recipes, chores, master data and so on): open those from
+shows no links to Grocy's own pages (tasks, batteries, master data and so on): open those from
 Grocy in the sidebar. To have the links anyway, set **Link to Grocy** to Grocy's own address,
 for example `http://homeassistant.local:9192` (the port from step 1). They open in a new tab,
 where Grocy asks you to sign in, and only work where that address does, usually at home.
