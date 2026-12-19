@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.16
+
+- The direct port now signs people in with their Grocy username and password, using Grocy's own users, instead
+  of asking each browser for an API key. **Stay signed in** keeps a device signed in, and **Sign out** is in
+  settings and the side menu. Everyone acts in Grocy as themselves.
+- The version shown in Settings › About is current again (0.4.15 still showed 0.4.14).
+
 ## 0.4.15
 
 - An optional direct port: set one under **Network** to open Basil at its own address, without Home Assistant's

@@ -56,8 +56,8 @@ community add-on over Home Assistant's internal network, so you keep the unmodif
 
 Newer Home Assistant versions call add-ons *Apps*; the steps are the same.
 
-To open Basil outside Home Assistant too, set a port under the add-on's **Network** settings. That address has no
-login, so browsers there enter their own Grocy API key, as with the Docker container below.
+To open Basil outside Home Assistant too, set a port under the add-on's **Network** settings. People sign in there
+with their Grocy username and password.
 
 ### Docker container
 

@@ -69,14 +69,19 @@ example on a kitchen tablet that isn't signed in to Home Assistant, set a port (
 **Network** in the add-on's **Configuration** tab, save, and restart Basil. Then open
 `http://homeassistant.local:8098`.
 
-That address has no login in front of it, so it never uses the add-on's keys:
+Home Assistant's login isn't in front of that address, so it never uses the add-on's keys. Instead, people
+sign in with their own **Grocy** username and password (Grocy's wrench menu › **Manage users**), and act in
+Grocy as themselves:
 
-* Each browser enters a Grocy API key the first time, and keeps it. Anyone who can reach the port still
-  needs a key to see anything.
-* Basil still passes its requests to Grocy through the add-on's **Grocy URL**, so Grocy needs no port of its
-  own for this.
+* **Stay signed in** keeps a device signed in after the browser closes. **Sign out** is in Basil's settings.
+* Grocy's sign-in is per address, not per port: a browser signed in to Grocy's own page on the same host (such
+  as `http://homeassistant.local:9192`) is signed in to Basil's port as the same user, and signing out of
+  one signs out of both.
+* Basil passes the sign-in and its requests to Grocy through the add-on's **Grocy URL**, so Grocy needs no
+  port of its own for this.
 * Gemini works only with a key added in that browser's settings, not the add-on's **Gemini API key**.
-* It's plain `http`, so the camera can't scan there (see below); a scanner or typing works.
+* It's plain `http`, so the camera can't scan there (see below); a scanner or typing works. Passwords
+  cross your network unencrypted too: use it at home, or put it behind your own https proxy.
 
 Sidebar and direct-port browsers keep separate settings. Leave the port empty to turn this off.
 

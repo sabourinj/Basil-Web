@@ -6,8 +6,10 @@
 #   Passes /api to Grocy and adds the API key from the add-on's options, so the browser
 #   never holds a key.
 #   Also serves port 80, the add-on's optional direct port, which Home Assistant only opens
-#   when a host port is set under Network. It works as the plain container does: no login,
-#   each browser holds its own Grocy key, and the add-on's Grocy and Gemini keys stay off it.
+#   when a host port is set under Network. Home Assistant's login isn't in front of it, so the
+#   add-on's Grocy and Gemini keys stay off it: people sign in with their Grocy username and
+#   password instead. /login and /logout go to Grocy's own, and Grocy's session cookies pass
+#   through to /api (Grocy's API accepts them as its own pages do).
 #
 # Plain container:
 #   Serves port 80 (or $PORT). With GROCY_URL set, passes /api through to Grocy unchanged
@@ -72,7 +74,15 @@ GEMINI=false
 [ -n "$GEMINI_KEY" ] && GEMINI=true
 
 # ---- config.js: how the app reaches Grocy
-# For a browser that holds its own key: the plain container, and the add-on's direct port
+# The add-on's direct port: Grocy's own sign-in, through this server
+direct_config() {
+	if [ -n "$GROCY_URL" ]; then
+		jq -nc --arg link "$GROCY_LINK" '{login: true, apiBase: "api", grocyUrl: $link, extBase: "ext/"}'
+	else
+		standalone_config
+	fi
+}
+# For a browser that holds its own key: the plain container
 standalone_config() {
 	if [ -n "$GROCY_URL" ]; then
 		jq -nc --arg link "$GROCY_LINK" '{standalone: true, apiBase: "api", grocyUrl: $link, extBase: "ext/"}'
@@ -87,7 +97,7 @@ if [ "$MODE" = addon ]; then
 	[ -n "$GROCY_URL" ] || log "Set 'Grocy URL' in the add-on's Configuration tab."
 	[ -n "$API_KEY" ] || log "Set 'Grocy API key' in the add-on's Configuration tab."
 	write_config "add-on, ingress" "$(jq -nc --arg link "$GROCY_LINK" --argjson gemini "$GEMINI" '{proxied: true, grocyUrl: $link, extBase: "ext/", gemini: $gemini}')" "$WWW/config.js"
-	write_config "add-on, direct port" "$(standalone_config)" "$DIRECT_CONFIG"
+	write_config "add-on, direct port" "$(direct_config)" "$DIRECT_CONFIG"
 else
 	write_config "container" "$(standalone_config)" "$WWW/config.js"
 fi
@@ -108,7 +118,7 @@ done
 RESOLVER=$(awk '/^nameserver/ { print $2; exit }' /etc/resolv.conf)
 case "$RESOLVER" in *:*) RESOLVER="[$RESOLVER]" ;; esac
 
-# Passes /api to Grocy. $1: a line that adds the API key, or nothing
+# Passes /api to Grocy. $1: a line that adds the API key, or nothing. $2: the cookies Grocy gets
 api_block() {
 	[ -n "$GROCY_URL" ] || return 0
 	echo "
@@ -119,7 +129,7 @@ api_block() {
 		proxy_set_header Host \$proxy_host;
 		proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
 		# Home Assistant's own cookies are none of Grocy's business
-		proxy_set_header Cookie \"\";
+		proxy_set_header Cookie \"$2\";
 		$1
 		proxy_ssl_server_name on;
 		proxy_ssl_verify off;
@@ -141,6 +151,42 @@ if [ "$GEMINI" = true ]; then
 		proxy_read_timeout 150s;
 	}"
 fi
+
+# Grocy's own sign-in and sign-out, for the direct port. Grocy's session cookies have Path=/,
+# so they come back to Basil's /api. They are per host, not per port: a browser signed in to
+# the Grocy add-on's own port on the same host is signed in here too, and the other way round.
+signin_block() {
+	[ -n "$GROCY_URL" ] || return 0
+	echo "
+	location = /login {
+		limit_except POST { deny all; }
+		set \$grocy_login $GROCY_URL/login;
+		proxy_pass \$grocy_login;
+		proxy_set_header Host \$proxy_host;
+		proxy_set_header Cookie \"\";
+		proxy_ssl_server_name on;
+		proxy_ssl_verify off;
+	}
+
+	location = /logout {
+		set \$grocy_logout $GROCY_URL/logout;
+		proxy_pass \$grocy_logout;
+		proxy_set_header Host \$proxy_host;
+		proxy_set_header Cookie \"\$grocy_c1\$grocy_c2\$grocy_c3\";
+		proxy_ssl_server_name on;
+		proxy_ssl_verify off;
+		add_header Set-Cookie \"grocy_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax\" always;
+		add_header Set-Cookie \"grocy_session_access_token=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax\" always;
+		add_header Set-Cookie \"grocy_session_remember_me_token=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax\" always;
+	}"
+}
+
+# Only Grocy's session cookies (grocy_session in older Grocy; an access and a remember-me
+# token in newer), none of Home Assistant's, which share the host
+COOKIE_MAPS="
+	map \$cookie_grocy_session \$grocy_c1 { '' ''; default 'grocy_session=\$cookie_grocy_session; '; }
+	map \$cookie_grocy_session_access_token \$grocy_c2 { '' ''; default 'grocy_session_access_token=\$cookie_grocy_session_access_token; '; }
+	map \$cookie_grocy_session_remember_me_token \$grocy_c3 { '' ''; default 'grocy_session_remember_me_token=\$cookie_grocy_session_remember_me_token; '; }"
 
 # One server. $1: port, $2: who may connect, $3: /api, $4: /gemini, $5: where config.js comes from
 server_block() {
@@ -189,12 +235,14 @@ SERVER
 if [ "$MODE" = addon ]; then
 	# Ingress: only Home Assistant's proxy, which has checked the login, so keys are added here
 	SERVERS=$(server_block "$LISTEN" "allow 172.30.32.2; deny all;" \
-		"$(api_block "proxy_set_header GROCY-API-KEY \"$API_KEY\";")" "$GEMINI_BLOCK" "")
-	# The direct port: no login in front of it, so it adds no keys
-	SERVERS="$SERVERS
-$(server_block "$DIRECT_PORT" "" "$(api_block "")" "" "alias $DIRECT_CONFIG;")"
+		"$(api_block "proxy_set_header GROCY-API-KEY \"$API_KEY\";" "")" "$GEMINI_BLOCK" "")
+	# The direct port: no Home Assistant login in front of it, so it adds no keys, and
+	# people sign in to Grocy itself
+	SERVERS="$COOKIE_MAPS
+$SERVERS
+$(server_block "$DIRECT_PORT" "" "$(api_block "" '$grocy_c1$grocy_c2$grocy_c3')$(signin_block)" "" "alias $DIRECT_CONFIG;")"
 else
-	SERVERS=$(server_block "$LISTEN" "" "$(api_block "")" "" "")
+	SERVERS=$(server_block "$LISTEN" "" "$(api_block "" "")" "" "")
 fi
 
 cat > "$CONF" <<NGINX
@@ -225,6 +273,6 @@ else
 	log "Serving on port $LISTEN ($MODE mode); browsers connect to Grocy directly"
 fi
 if [ "$MODE" = addon ]; then
-	log "Direct port (container port $DIRECT_PORT): no login, each browser enters its own Grocy API key. Home Assistant only opens it when a port is set under Network."
+	log "Direct port (container port $DIRECT_PORT): people sign in with their Grocy username and password. Home Assistant only opens it when a port is set under Network."
 fi
 exec nginx -c "$CONF" -g 'daemon off;'

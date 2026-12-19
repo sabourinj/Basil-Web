@@ -3,7 +3,7 @@
 (function (B)
 {
 	'use strict';
-	const { C, S, PROXIED, STANDALONE, LINKS, U, get, post, put, del, esc, $, icon, groupIcon, topbar, renderView, renderNav, openSheet, closeSheet, toast, actions,
+	const { C, S, PROXIED, STANDALONE, LOGIN, LINKS, U, get, post, put, del, esc, $, icon, groupIcon, topbar, renderView, renderNav, openSheet, closeSheet, toast, actions,
 		prefs, setPref, aiReady, loc, sound, buzz, dialog, confirmDialog, pickDialog, loadStock, refresh, ufv } = B;
 
 	const LOOKUPS = [
@@ -77,9 +77,10 @@
 			${prefs.geminiKey ? row({ act: 'set-ai-remove', icon: 'trash', label: 'Remove Gemini key', sub: '••••' + prefs.geminiKey.slice(-4) }) : C.gemini ? '<p class="faint">The Basil add-on holds the Gemini key.</p>' : ''}`;
 		out.grocy = `
 			<div class="section-label">Grocy</div>
-			${row({ icon: 'db', label: STANDALONE ? (C.serverUrl || 'This server’s Grocy') : PROXIED ? 'Grocy add-on' : 'This Grocy', sub: `User: ${C.userName || '?'}${STANDALONE && C.apiKey ? ' | API key: ••••' + C.apiKey.slice(-4) : ''}` })}
+			${row({ icon: 'db', label: STANDALONE ? (C.serverUrl || 'This server’s Grocy') : PROXIED || LOGIN ? 'Grocy add-on' : 'This Grocy', sub: `User: ${C.userName || '?'}${STANDALONE && C.apiKey ? ' | API key: ••••' + C.apiKey.slice(-4) : ''}` })}
 			${row({ act: 'set-sync', icon: 'refresh', label: 'Sync now' })}
 			${STANDALONE ? row({ act: 'set-disconnect', icon: 'logout', label: 'Disconnect' }) : ''}
+			${LOGIN ? row({ act: 'signout', icon: 'logout', label: 'Sign out' }) : ''}
 			<div class="section-label">About</div>
 			${row({ icon: 'info', label: 'Basil Web', sub: `Version ${B.VERSION} · sounds by Kenney (CC0) · barcode reading by zxing-wasm (MIT) · PLU codes from IFPS` })}`;
 		return out;
@@ -291,6 +292,7 @@
 					: `<div class="card more-user"><span class="ico">${icon('user')}</span><span>${esc(C.userName || 'User')}<small>Signed in to Grocy</small></span></div>`}
 				${STANDALONE
 					? `<button class="card clickable" data-act="set-disconnect"><span class="ico">${icon('logout')}</span><span>Disconnect<small>${esc(C.serverUrl || 'Forget the API key')}</small></span></button>`
+					: LOGIN ? `<button class="card clickable" data-act="signout"><span class="ico">${icon('logout')}</span><span>Sign out<small>End this session</small></span></button>`
 					: PROXIED ? '' : `<a class="card clickable" href="${U('/logout')}"><span class="ico">${icon('logout')}</span><span>Log out<small>End this session</small></span></a>`}
 			</div>`;
 	}

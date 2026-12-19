@@ -6,6 +6,9 @@
  * BasilConfig (from config.js, written by the container at start) picks how it reaches Grocy:
  *  - proxied: true: the Home Assistant add-on. Its nginx passes ./api to Grocy and adds the
  *    API key itself, and HA's login guards the page, so the browser holds no key.
+ *  - login: true: the add-on's direct port. Its nginx passes ./api, ./login and ./logout to
+ *    Grocy and keeps only Grocy's session cookies, so people sign in with their Grocy username
+ *    and password and the browser holds no key.
  *  - standalone: true: the browser holds an API key from the connect screen. With apiBase set
  *    (the plain container's /api pass-through) only the key is asked for; without it, the
  *    Grocy URL too, and the browser calls Grocy directly (Grocy sends CORS headers on /api).
@@ -36,6 +39,7 @@
 	const ASSETS = (document.currentScript && document.currentScript.src ? document.currentScript.src.replace(/[^/]*(\?.*)?$/, '') : '') + 'assets/';
 	const PROXIED = !!C.proxied;
 	const STANDALONE = !PROXIED && !!C.standalone;
+	const LOGIN = !PROXIED && !STANDALONE && !!C.login;
 	const STORE_KEY = 'basil.connection';
 	if (STANDALONE)
 	{
@@ -49,7 +53,7 @@
 	const trim = (u) => String(u || '').replace(/\/+$/, '');
 	function setServer()
 	{
-		if (PROXIED || (STANDALONE && C.apiBase))
+		if (PROXIED || LOGIN || (STANDALONE && C.apiBase))
 		{
 			API = trim(new URL(C.apiBase || 'api', location.href).href);
 			// Only a full address can be linked to: in Home Assistant, Grocy's panel can't be
@@ -70,11 +74,11 @@
 	const U = (path) => BASE + path;
 	// Whether Basil can link to Grocy's own pages. Behind Home Assistant ingress it can only
 	// when the add-on was given Grocy's direct address; those links open in a new tab.
-	const LINKS = PROXIED || (STANDALONE && C.apiBase) ? !!BASE : true;
+	const LINKS = PROXIED || LOGIN || (STANDALONE && C.apiBase) ? !!BASE : true;
 	const flag = (name) => C.featureFlags['GROCY_FEATURE_FLAG_' + name] !== false;
 	C.dueSoonDays = parseInt(C.userSettings.stock_due_soon_days || 5, 10);
 	const NEVER = '2999-12-31';
-	const VERSION = '0.4.14';
+	const VERSION = '0.4.16';
 
 	// ---------------------------------------------------------------- this device's settings
 	// Kept in this browser, like the Android app keeps them on the device
@@ -112,7 +116,8 @@
 		try { json = text ? JSON.parse(text) : null; } catch (e) { /* not JSON */ }
 		if (!res.ok)
 		{
-			if (res.status === 401 && !STANDALONE && !PROXIED) location.href = U('/login');
+			if (res.status === 401 && LOGIN) sessionEnded();
+			else if (res.status === 401 && !STANDALONE && !PROXIED) location.href = U('/login');
 			throw httpError(res.status, (json && json.error_message) || res.statusText || 'Request failed');
 		}
 		return json;
@@ -1160,7 +1165,8 @@
 			${CLASSIC.slice(0, -1).map((n) => `<a class="nav-item" href="${U(n.href)}">${icon(n.icon)}<span>${n.label}</span></a>`).join('')}` : ''}
 			<div class="spacer"></div>
 			${LINKS ? `<a class="nav-item" href="${U(CLASSIC[CLASSIC.length - 1].href)}">${icon('external')}<span>Open Grocy</span></a>` : ''}
-			${STANDALONE ? `<button class="nav-item" data-act="set-disconnect">${icon('logout')}<span>Disconnect</span></button>` : ''}`;
+			${STANDALONE ? `<button class="nav-item" data-act="set-disconnect">${icon('logout')}<span>Disconnect</span></button>` : ''}
+			${LOGIN ? `<button class="nav-item" data-act="signout">${icon('logout')}<span>Sign out</span></button>` : ''}`;
 		bar.style.gridTemplateColumns = `repeat(${NAV.length}, 1fr)`;
 		bar.innerHTML = NAV.map((n) => `
 			<a class="tab ${S.route === n.id ? 'active' : ''}" href="#/${n.id}">
@@ -1256,6 +1262,8 @@
 			location.reload();
 		},
 		connect: () => connect(),
+		signin: () => signIn(),
+		signout: () => signOut(),
 		'connect-qr': () => scanKeyQr()
 	};
 
@@ -1301,7 +1309,7 @@
 	});
 
 	Object.assign(B, {
-		C, S, ASSETS, API: () => API, PROXIED, STANDALONE, LINKS, U, flag, NEVER, api, get, post, put, del, on, emit,
+		C, S, ASSETS, API: () => API, PROXIED, STANDALONE, LOGIN, LINKS, U, flag, NEVER, api, get, post, put, del, on, emit,
 		esc, $, b64, nf, byName, debounce, icon, groupIcon, ICONS, brandMark, flutter, hue, imgTag, hydrateImages, thumb, recipeThumb,
 		iso, parseDay, today, addDays, daysUntil, fmtDay, loc, grp, qu, quName, amountText,
 		loadStock, loadShop, refresh, dueInfo, productRows, makeRow, matchesQuery, realDate, stripHtml, putEntry, isParent,
@@ -1329,6 +1337,7 @@
 		C.userSettings = settings || {};
 		const u = Array.isArray(user) ? user[0] : user;
 		C.userName = u ? (u.display_name || u.username) : '';
+		C.userLogin = u ? u.username : '';
 		C.dueSoonDays = parseInt(C.userSettings.stock_due_soon_days || 5, 10);
 	}
 
@@ -1374,6 +1383,76 @@
 		const warn = () => { $('#c-http').hidden = !/^http:\/\//i.test((url ? url.value : '') || location.href) || (!url && location.protocol === 'https:'); };
 		if (url) url.addEventListener('input', warn);
 		warn();
+	}
+
+	// ---------------------------------------------------------------- Grocy sign-in (direct port)
+
+	let signedIn = false;
+
+	function renderSignIn(error, username)
+	{
+		signedIn = false;
+		document.documentElement.dataset.theme = S.theme;
+		$('#app').innerHTML = `
+			<div style="min-height:100vh;display:grid;place-items:center;padding:20px">
+				<form class="card" id="signin" style="width:min(440px,100%);padding:28px">
+					<div class="brand" style="margin-bottom:10px;--logo-h:36px">${brandMark()}</div>
+					<p class="muted" style="margin:0 0 20px">Sign in with your Grocy username and password.</p>
+					<div class="field"><label for="s-user">Username</label><input id="s-user" autocomplete="username" autocapitalize="none" spellcheck="false" value="${esc(username || '')}"></div>
+					<div class="field"><label for="s-pass">Password</label><input id="s-pass" type="password" autocomplete="current-password"></div>
+					<label class="switch" style="margin-bottom:14px"><input type="checkbox" id="s-stay" checked><span>Stay signed in<small>On this device, after the browser closes</small></span></label>
+					${location.protocol === 'http:' ? '<p class="warn-text">Unencrypted HTTP! Fine on your home network; use HTTPS for remote access.</p>' : ''}
+					${error ? `<p style="color:var(--danger);margin:0 0 14px">${esc(error)}</p>` : ''}
+					<button class="btn primary block" data-act="signin">Sign in</button>
+				</form>
+			</div>`;
+		const field = username ? $('#s-pass') : $('#s-user');
+		if (field) field.focus();
+	}
+
+	// A request came back 401 after signing in: the session ended (signed out elsewhere, or expired)
+	function sessionEnded()
+	{
+		if (signedIn) renderSignIn('Your Grocy session ended. Sign in again.', C.userLogin);
+	}
+
+	async function signIn()
+	{
+		const username = $('#s-user').value.trim();
+		const password = $('#s-pass').value;
+		const stay = $('#s-stay').checked ? 'on' : 'off';
+		if (!username || !password) return renderSignIn('Enter your Grocy username and password.', username);
+		const btn = $('[data-act="signin"]');
+		btn.disabled = true;
+		try
+		{
+			// Grocy answers with a redirect either way, and sets its session cookies when the
+			// password was right; whether /api then answers says which it was.
+			// remember_me is newer Grocy's field, stay_logged_in older Grocy's.
+			const res = await fetch(new URL('login', location.href), {
+				method: 'POST',
+				credentials: 'same-origin',
+				redirect: 'manual',
+				body: new URLSearchParams({ username, password, remember_me: stay, stay_logged_in: stay })
+			});
+			if (res.status >= 500) throw httpError(res.status, res.statusText || 'Grocy is unreachable');
+			await loadRemoteConfig();
+		}
+		catch (e)
+		{
+			return renderSignIn(e.status === 401 ? 'Wrong username or password.'
+				: e instanceof TypeError || e.status >= 500 ? "Basil can't reach Grocy. Check that the Grocy add-on is running, and Basil's Grocy URL."
+				: `Grocy refused: ${e.message}`, username);
+		}
+		// A fresh page, so nothing of an earlier user's stays in memory
+		location.reload();
+	}
+
+	async function signOut()
+	{
+		try { await fetch(new URL('logout', location.href), { credentials: 'same-origin', redirect: 'manual' }); }
+		catch (e) { /* the cookies are cleared either way */ }
+		location.reload();
 	}
 
 	// Grocy's API key QR code: "<grocy>/api|<key>"
@@ -1476,6 +1555,12 @@
 			const go = () => loadRemoteConfig().then(start, renderProxyError);
 			actions.retry = go;
 			go();
+		}
+		else if (LOGIN)
+		{
+			// Already signed in when Grocy's session cookies are still good
+			loadRemoteConfig().then(() => { signedIn = true; return start(); }, (e) => renderSignIn(e.status === 401 ? ''
+				: e instanceof TypeError || e.status >= 500 ? "Basil can't reach Grocy. Check that the Grocy add-on is running, and Basil's Grocy URL." : `Grocy refused: ${e.message}`));
 		}
 		else if (STANDALONE && !((C.serverUrl || C.apiBase) && C.apiKey))
 		{
