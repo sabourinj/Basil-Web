@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.1
+
+- Settings has a **Custom entities** section: change an entity's name and fields, or **Add custom entity**. It's
+  where a custom entity page's gear opens, and it works on wide screens, where the side menu didn't lead to
+  adding one (only More did, on phones).
+- The gear on Recipes and Chores shows all settings, instead of only Scan's, which had nothing to do with them.
+
 ## 0.5.0
 
 Three of Grocy's features get Basil's own pages instead of links into Grocy. Phones keep their five tabs and open

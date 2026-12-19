@@ -13,13 +13,16 @@
 	];
 	const SORTS = { smart: 'Needs attention', due: 'Due date', purchased: 'Purchase date', name: 'Name' };
 	const STRATEGIES = { ai_estimate: 'AI Estimate', user_entry: 'User Entry', not_required: 'Not Required' };
-	const FIRST = { scan: 'scanning', stock: 'stock', shop: 'shop', plan: 'plan', more: 'scanning' };
+	const FIRST = { scan: 'scanning', stock: 'stock', shop: 'shop', plan: 'plan', more: 'scanning', entities: 'entities' };
+	// The section a page's gear opens on. None for pages without settings of their own (Recipes,
+	// Chores): their gear shows every section rather than Scan's
+	const firstFor = (route) => FIRST[route] || ((B.pageOf(route) || {}).entity ? 'entities' : null);
 
 	// ---------------------------------------------------------------- the sheet
 
 	function openSettings()
 	{
-		S.ui.settingsAll = false;
+		S.ui.settingsAll = !firstFor(S.route);
 		const sheet = openSheet('');
 		sheet.classList.add('settings');
 		draw();
@@ -63,6 +66,11 @@
 		out.shop = `
 			<div class="section-label">Shop</div>
 			${row({ act: 'set-due-soon', icon: 'timer', label: 'Due soon', value: `${C.dueSoonDays} day${C.dueSoonDays == 1 ? '' : 's'}`, sub: 'What Shop, Stock and meal ideas count as due soon. Shared with Grocy.' })}`;
+		const ents = S.data.entities || [];
+		out.entities = `
+			<div class="section-label">Custom entities</div>
+			${ents.map((e) => row({ act: 'entity-edit', id: e.id, icon: 'note', label: e.caption || e.name, sub: 'Change its name and fields' })).join('')}
+			${row({ act: 'entity-edit', id: '', icon: 'plus', label: 'Add custom entity', sub: 'A list of your own, like warranties or books, with the fields you choose' })}`;
 		const secs = S.data.sections.filter((s) => s.id != -1);
 		out.plan = `
 			<div class="section-label">Meal planner</div>
@@ -92,8 +100,8 @@
 		if (!sheet) return;
 		const keep = sheet.scrollTop;
 		const all = sections();
-		const first = FIRST[S.route] || 'scanning';
-		const order = ['scanning', 'stock', 'shop', 'plan', 'ai', 'grocy'];
+		const first = firstFor(S.route) || 'scanning';
+		const order = ['scanning', 'stock', 'shop', 'plan', 'entities', 'ai', 'grocy'];
 		const shown = S.ui.settingsAll ? [first].concat(order.filter((k) => k !== first)) : [first];
 		sheet.innerHTML = `<div class="grab"></div><h2>Settings</h2>${shown.map((k) => all[k]).join('')}
 			${S.ui.settingsAll ? '' : `<button class="btn block" data-act="set-all" style="margin-top:16px">Show all settings</button>`}`;
