@@ -48,6 +48,21 @@
 		if (saved) Object.assign(C, saved);
 	}
 
+	// The add-on's direct port in front of Basil Server: its sign-in gives a session token that
+	// goes in a header, as Basil Server's admin page sends it. In front of grocy, grocy's own
+	// session cookies do instead.
+	const SESSION_KEY = 'basil.session';
+	let SESSION = LOGIN ? (localStorage.getItem(SESSION_KEY) || sessionStorage.getItem(SESSION_KEY) || '') : '';
+	function forgetSession()
+	{
+		SESSION = '';
+		localStorage.removeItem(SESSION_KEY);
+		sessionStorage.removeItem(SESSION_KEY);
+	}
+	// Whether requests sign in with a header (an API key or that token), which pictures need too
+	const HEADER_AUTH = STANDALONE || !!SESSION;
+	const authHeaders = () => (STANDALONE ? { 'GROCY-API-KEY': C.apiKey } : SESSION ? { 'BASIL-SESSION': SESSION } : {});
+
 	// BASE is where Grocy's own pages live (for links); API is the REST API root
 	let BASE, API;
 	const trim = (u) => String(u || '').replace(/\/+$/, '');
@@ -78,7 +93,7 @@
 	const flag = (name) => C.featureFlags['GROCY_FEATURE_FLAG_' + name] !== false;
 	C.dueSoonDays = parseInt(C.userSettings.stock_due_soon_days || 5, 10);
 	const NEVER = '2999-12-31';
-	const VERSION = '0.4.17';
+	const VERSION = '0.4.18';
 
 	// ---------------------------------------------------------------- this device's settings
 	// Kept in this browser, like the Android app keeps them on the device
@@ -103,7 +118,7 @@
 	async function serverApi(method, path, body)
 	{
 		const headers = { 'Content-Type': 'application/json', 'Accept': 'application/json' };
-		if (STANDALONE) headers['GROCY-API-KEY'] = C.apiKey;
+		Object.assign(headers, authHeaders());
 		const res = await fetch(API + path, {
 			method,
 			credentials: STANDALONE ? 'omit' : 'same-origin',
@@ -127,7 +142,7 @@
 	async function serverRaw(method, path, body)
 	{
 		const headers = { 'Content-Type': 'application/octet-stream' };
-		if (STANDALONE) headers['GROCY-API-KEY'] = C.apiKey;
+		Object.assign(headers, authHeaders());
 		const res = await fetch(API + path, { method, credentials: STANDALONE ? 'omit' : 'same-origin', headers, body });
 		if (!res.ok)
 		{
@@ -377,24 +392,24 @@
 		return h;
 	}
 
-	// In standalone mode pictures are fetched with the API key and shown as blob URLs
+	// Signed in with a header, pictures are fetched with it and shown as blob URLs
 	const blobCache = new Map();
 	function imgTag(apiPath)
 	{
-		if (!STANDALONE) return `<img loading="lazy" alt="" src="${API + apiPath}">`;
+		if (!HEADER_AUTH) return `<img loading="lazy" alt="" src="${API + apiPath}">`;
 		return `<img alt="" data-auth-src="${esc(apiPath)}">`;
 	}
 
 	function hydrateImages(root)
 	{
-		if (!STANDALONE) return;
+		if (!HEADER_AUTH) return;
 		(root || document).querySelectorAll('img[data-auth-src]').forEach((img) =>
 		{
 			const path = img.dataset.authSrc;
 			img.removeAttribute('data-auth-src');
 			if (!blobCache.has(path))
 			{
-				blobCache.set(path, fetch(API + path, { headers: { 'GROCY-API-KEY': C.apiKey } })
+				blobCache.set(path, fetch(API + path, { headers: authHeaders() })
 					.then((r) => (r.ok ? r.blob() : Promise.reject()))
 					.then((b) => URL.createObjectURL(b))
 					.catch(() => null));
@@ -1317,7 +1332,7 @@
 		prefs, setPref, aiReady, raw, httpError, truthy, ufv, flagged, ensureUserfields,
 		productPictureUrl, shrinkImage, newPictureName, setProductPicture, uploadUserfile, choosePhoto, viewPhoto,
 		THEMES, labels, printEntry, printProduct, sound, buzz, dialog, confirmDialog, pickDialog, numberDialog, dateDialog,
-		loadScriptOnce, qrSvg, STORE_KEY, VERSION, classic: () => CLASSIC
+		loadScriptOnce, qrSvg, STORE_KEY, VERSION, HEADER_AUTH, authHeaders, classic: () => CLASSIC
 	});
 
 	// ---------------------------------------------------------------- boot
@@ -1397,7 +1412,7 @@
 			<div style="min-height:100vh;display:grid;place-items:center;padding:20px">
 				<form class="card" id="signin" style="width:min(440px,100%);padding:28px">
 					<div class="brand" style="margin-bottom:10px;--logo-h:36px">${brandMark()}</div>
-					<p class="muted" style="margin:0 0 20px">Sign in with your Grocy username and password.</p>
+					<p class="muted" style="margin:0 0 20px">Sign in with your Basil Server username and password.</p>
 					<div class="field"><label for="s-user">Username</label><input id="s-user" autocomplete="username" autocapitalize="none" spellcheck="false" value="${esc(username || '')}"></div>
 					<div class="field"><label for="s-pass">Password</label><input id="s-pass" type="password" autocomplete="current-password"></div>
 					<label class="switch" style="margin-bottom:14px"><input type="checkbox" id="s-stay" checked><span>Stay signed in<small>On this device, after the browser closes</small></span></label>
@@ -1413,54 +1428,87 @@
 	// A request came back 401 after signing in: the session ended (signed out elsewhere, or expired)
 	function sessionEnded()
 	{
-		if (signedIn) renderSignIn('Your Grocy session ended. Sign in again.', C.userLogin);
+		if (!signedIn) return;
+		forgetSession();
+		renderSignIn('Your session ended. Sign in again.', C.userLogin);
 	}
 
 	async function signIn()
 	{
 		const username = $('#s-user').value.trim();
 		const password = $('#s-pass').value;
-		const stay = $('#s-stay').checked ? 'on' : 'off';
-		if (!username || !password) return renderSignIn('Enter your Grocy username and password.', username);
+		const stay = $('#s-stay').checked;
+		if (!username || !password) return renderSignIn('Enter your username and password.', username);
 		const btn = $('[data-act="signin"]');
 		btn.disabled = true;
 		try
 		{
-			// Grocy sets its session cookies when the password is right. The add-on turns Grocy's
-			// answer into a redirect to ./?signin=ok or ./?signin=refused.
-			// remember_me is newer Grocy's field, stay_logged_in older Grocy's.
-			const res = await fetch(new URL('login', location.href), {
-				method: 'POST',
-				credentials: 'same-origin',
-				body: new URLSearchParams({ username, password, remember_me: stay, stay_logged_in: stay })
-			});
-			const verdict = new URL(res.url).searchParams.get('signin');
-			if (verdict === 'refused')
-			{
-				return renderSignIn('Grocy says that username or password is wrong. Use a Grocy user (in Grocy: wrench menu › Manage users), not a Home Assistant one.', username);
-			}
-			if (verdict !== 'ok') throw httpError(res.status >= 500 ? res.status : 0, `Grocy's sign-in answered HTTP ${res.status}`);
+			if (!await serverSignIn(username, password, stay)) await grocySignIn(username, password, stay);
 		}
 		catch (e)
 		{
-			return renderSignIn(e instanceof TypeError || e.status >= 500 ? "Basil can't reach Grocy. Check that the Grocy add-on is running, and Basil's Grocy URL."
+			return renderSignIn(e instanceof TypeError || e.status >= 500 ? "Basil can't reach its server. Check that it's running, and Basil's Grocy URL."
 				: e.message, username);
 		}
 		try { await loadRemoteConfig(); }
 		catch (e)
 		{
+			forgetSession();
 			return renderSignIn(e.status === 401
-				? "Grocy accepted the password, but not the session that came with it, so Basil can't load anything. The Basil add-on's Log tab says more."
-				: `Signed in, but Grocy refused: ${e.message}`, username);
+				? "The server accepted the password, but not the session that came with it, so Basil can't load anything. The Basil add-on's Log tab says more."
+				: `Signed in, but the server refused: ${e.message}`, username);
 		}
 		// A fresh page, so nothing of an earlier user's stays in memory
 		location.reload();
 	}
 
+	// Basil Server's sign-in, as its admin page does it: a session token to send in a header.
+	// False when the server isn't Basil Server.
+	async function serverSignIn(username, password, stay)
+	{
+		const res = await fetch(API + '/admin/login', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+			body: JSON.stringify({ username, password })
+		});
+		const json = await res.json().catch(() => null);
+		if (res.ok && json && json.token)
+		{
+			SESSION = json.token;
+			(stay ? localStorage : sessionStorage).setItem(SESSION_KEY, SESSION);
+			return true;
+		}
+		// Basil Server says why; grocy has no such route
+		if (res.status === 401 && json && json.error_message) throw new Error('Wrong username or password. Use a user from Basil Server’s admin page, not a Home Assistant one.');
+		if (res.status >= 500) throw httpError(res.status, json && json.error_message);
+		return false;
+	}
+
+	// grocy's own sign-in form, for Basil in front of grocy: it sets grocy's session cookies,
+	// and the add-on turns grocy's answer into a redirect to ./?signin=ok or ./?signin=refused.
+	// remember_me is newer grocy's field, stay_logged_in older grocy's.
+	async function grocySignIn(username, password, stay)
+	{
+		const on = stay ? 'on' : 'off';
+		const res = await fetch(new URL('login', location.href), {
+			method: 'POST',
+			credentials: 'same-origin',
+			body: new URLSearchParams({ username, password, remember_me: on, stay_logged_in: on })
+		});
+		const verdict = new URL(res.url).searchParams.get('signin');
+		if (verdict === 'refused') throw new Error('Wrong username or password. Use a grocy user (in grocy: wrench menu › Manage users), not a Home Assistant one.');
+		if (verdict !== 'ok') throw httpError(res.status >= 500 ? res.status : 0, `The server's sign-in answered HTTP ${res.status}`);
+	}
+
 	async function signOut()
 	{
-		try { await fetch(new URL('logout', location.href), { credentials: 'same-origin', redirect: 'manual' }); }
-		catch (e) { /* the cookies are cleared either way */ }
+		try
+		{
+			if (SESSION) await fetch(API + '/admin/logout', { method: 'POST', headers: authHeaders() });
+			else await fetch(new URL('logout', location.href), { credentials: 'same-origin', redirect: 'manual' });
+		}
+		catch (e) { /* signed out here either way */ }
+		forgetSession();
 		location.reload();
 	}
 
@@ -1567,9 +1615,13 @@
 		}
 		else if (LOGIN)
 		{
-			// Already signed in when Grocy's session cookies are still good
-			loadRemoteConfig().then(() => { signedIn = true; return start(); }, (e) => renderSignIn(e.status === 401 ? ''
-				: e instanceof TypeError || e.status >= 500 ? "Basil can't reach Grocy. Check that the Grocy add-on is running, and Basil's Grocy URL." : `Grocy refused: ${e.message}`));
+			// Already signed in when the saved session (or grocy's session cookie) is still good
+			loadRemoteConfig().then(() => { signedIn = true; return start(); }, (e) =>
+			{
+				if (e.status === 401) forgetSession();
+				renderSignIn(e.status === 401 ? ''
+					: e instanceof TypeError || e.status >= 500 ? "Basil can't reach its server. Check that it's running, and Basil's Grocy URL." : `The server refused: ${e.message}`);
+			});
 		}
 		else if (STANDALONE && !((C.serverUrl || C.apiBase) && C.apiKey))
 		{

@@ -70,15 +70,16 @@ example on a kitchen tablet that isn't signed in to Home Assistant, set a port (
 `http://homeassistant.local:8098`.
 
 Home Assistant's login isn't in front of that address, so it never uses the add-on's keys. Instead, people
-sign in with their own **Grocy** username and password (Grocy's wrench menu › **Manage users**), and act in
-Grocy as themselves:
+sign in with their own username and password on the server Basil's **Grocy URL** points at, and act there as
+themselves:
 
+* With **Basil Server**, that's a user from its admin page. Basil signs in the way that page does.
+* With grocy, it's a grocy user (grocy's wrench menu › **Manage users**). grocy's sign-in is per address, not
+  per port: a browser signed in to grocy's own page on the same host (such as `http://homeassistant.local:9192`)
+  is signed in to Basil's port as the same user, and signing out of one signs out of both.
 * **Stay signed in** keeps a device signed in after the browser closes. **Sign out** is in Basil's settings.
-* Grocy's sign-in is per address, not per port: a browser signed in to Grocy's own page on the same host (such
-  as `http://homeassistant.local:9192`) is signed in to Basil's port as the same user, and signing out of
-  one signs out of both.
-* Basil passes the sign-in and its requests to Grocy through the add-on's **Grocy URL**, so Grocy needs no
-  port of its own for this.
+* Basil passes the sign-in and its requests on through the add-on's **Grocy URL**, so the server needs no port
+  of its own for this.
 * Gemini works only with a key added in that browser's settings, not the add-on's **Gemini API key**.
 * It's plain `http`, so the camera can't scan there (see below); a scanner or typing works. Passwords
   cross your network unencrypted too: use it at home, or put it behind your own https proxy.
@@ -134,7 +135,8 @@ ideas, what's in stock.
 * **"Basil can't reach Grocy"**: check the Grocy URL, and that the Grocy add-on is running and
   has a port set (step 1). The add-on's **Log** tab shows the address it's using.
 * **"Grocy refused the API key"**: create a new key (step 3) and paste it again.
-* **Signing in on the direct port fails**: Basil says whether Grocy refused the username and password or
-  something after it. Grocy's users are its own, not Home Assistant's: the Grocy add-on starts with `admin` /
-  `admin`. The add-on's **Log** tab shows Grocy's answer to each sign-in.
+* **Signing in on the direct port fails**: Basil says whether the server refused the username and password or
+  something after it. The users are the server's own (Basil Server's admin page, or grocy's), not Home
+  Assistant's; both start with `admin` / `admin`. With grocy, the add-on's **Log** tab shows grocy's answer to
+  each sign-in.
 * **Pictures or data look out of date**: use the refresh button in Basil's header.

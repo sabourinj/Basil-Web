@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.18
+
+- The direct port signs in with **Basil Server**'s users, as its admin page does, when Basil's Grocy URL points
+  at Basil Server. Before, it only knew grocy's own sign-in page, which Basil Server doesn't have, so signing in
+  failed with "HTTP 404". Pictures there load with that session too. Basil in front of grocy still uses grocy's
+  sign-in.
+
 ## 0.4.17
 
 - Signing in on the direct port now says what went wrong instead of always "Wrong username or password": Grocy
