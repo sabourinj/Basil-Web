@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.5.2
+
+- **Custom entity pages load much faster.** Basil keeps a copy of the items on this device, so a page you've
+  opened before shows at once and refreshes in the background when its copy is over two minutes old. The first
+  load fetches eight items at a time and says how far it has got; when the server sends every item's values with
+  the list, it's a single request. Pictures load only as they scroll near the screen, and saving or deleting one
+  item fetches just that item instead of the whole list again.
+- A **search box** on every custom entity page filters the items as you type, on the device, across the name
+  and every field shown, with a count of how many match.
+- **List, Grid and Tiles** views: a compact list, the cards as before, or covers with the picture (or the first
+  letter) for collections like a library. Each entity remembers its own view.
+- Whole numbers show as typed (1964, not 1,964).
+
 ## 0.5.1
 
 - Settings has a **Custom entities** section: change an entity's name and fields, or **Add custom entity**. It's

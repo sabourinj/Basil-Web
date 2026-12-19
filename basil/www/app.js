@@ -95,7 +95,7 @@
 	const flag = (name) => C.featureFlags['GROCY_FEATURE_FLAG_' + name] !== false;
 	C.dueSoonDays = parseInt(C.userSettings.stock_due_soon_days || 5, 10);
 	const NEVER = '2999-12-31';
-	const VERSION = '0.5.1';
+	const VERSION = '0.5.2';
 
 	// ---------------------------------------------------------------- this device's settings
 	// Kept in this browser, like the Android app keeps them on the device
@@ -189,6 +189,8 @@
 		utensilsO: '<path d="M16 6v8h3v8h2V2c-2.76 0-5 2.24-5 4zm-5 3H9V2H7v7H5V2H3v7c0 2.21 1.79 4 4 4v9h2v-9c2.21 0 4-1.79 4-4V2h-2v7z"/>',
 		cart: '<path d="M7 18c-1.1 0-1.99.9-1.99 2S5.9 22 7 22s2-.9 2-2-.9-2-2-2zM1 2v2h2l3.6 7.59-1.35 2.45c-.16.28-.25.61-.25.96 0 1.1.9 2 2 2h12v-2H7.42c-.14 0-.25-.11-.25-.25l.03-.12.9-1.63h7.45c.75 0 1.41-.41 1.75-1.03l3.58-6.49c.08-.14.12-.31.12-.48 0-.55-.45-1-1-1H5.21l-.94-2H1zm16 16c-1.1 0-1.99.9-1.99 2s.89 2 1.99 2 2-.9 2-2-.9-2-2-2z"/>',
 		cartO: '<path d="M15.55 13c.75 0 1.41-.41 1.75-1.03l3.58-6.49c.37-.66-.11-1.48-.87-1.48H5.21l-.94-2H1v2h2l3.6 7.59-1.35 2.44C4.52 15.37 5.48 17 7 17h12v-2H7l1.1-2h7.45zM6.16 6h12.15l-2.76 5H8.53L6.16 6zM7 18c-1.1 0-1.99.9-1.99 2S5.9 22 7 22s2-.9 2-2-.9-2-2-2zm10 0c-1.1 0-1.99.9-1.99 2s.89 2 1.99 2 2-.9 2-2-.9-2-2-2z"/>',
+		viewList: '<path d="M3 14h4v-4H3v4zm0 5h4v-4H3v4zM3 9h4V5H3v4zm5 5h13v-4H8v4zm0 5h13v-4H8v4zM8 5v4h13V5H8z"/>',
+		viewGrid: '<path d="M4 11h5V5H4v6zm0 7h5v-6H4v6zm6 0h5v-6h-5v6zm6 0h5v-6h-5v6zm-6-7h5V5h-5v6zm6-6v6h5V5h-5z"/>',
 		grid: '<path d="M4 8h4V4H4v4zm6 12h4v-4h-4v4zm-6 0h4v-4H4v4zm0-6h4v-4H4v4zm6 0h4v-4h-4v4zm6-10v4h4V4h-4zm-6 4h4V4h-4v4zm6 6h4v-4h-4v4zm0 6h4v-4h-4v4z"/>',
 		box: '<g></g><g><path d="M20,2H4C3,2,2,2.9,2,4v3.01C2,7.73,2.43,8.35,3,8.7V20c0,1.1,1.1,2,2,2h14c0.9,0,2-0.9,2-2V8.7c0.57-0.35,1-0.97,1-1.69V4 C22,2.9,21,2,20,2z M15,14H9v-2h6V14z M20,7H4V4h16V7z"/></g>',
 		archive: '<g></g><g><path d="M20,2H4C3,2,2,2.9,2,4v3.01C2,7.73,2.43,8.35,3,8.7V20c0,1.1,1.1,2,2,2h14c0.9,0,2-0.9,2-2V8.7c0.57-0.35,1-0.97,1-1.69V4 C22,2.9,21,2,20,2z M15,14H9v-2h6V14z M20,7H4V4h16V7z"/></g>',
@@ -402,21 +404,39 @@
 		return `<img alt="" data-auth-src="${esc(apiPath)}">`;
 	}
 
+	function loadAuthImage(img)
+	{
+		const path = img.dataset.authSrc;
+		img.removeAttribute('data-auth-src');
+		if (!blobCache.has(path))
+		{
+			blobCache.set(path, fetch(API + path, { headers: authHeaders() })
+				.then((r) => (r.ok ? r.blob() : Promise.reject()))
+				.then((b) => URL.createObjectURL(b))
+				.catch(() => null));
+		}
+		blobCache.get(path).then((url) => { if (url) img.src = url; else img.remove(); });
+	}
+
+	// Like loading="lazy": a picture is fetched when it comes near the screen, not all at once
+	const nearScreen = 'IntersectionObserver' in window ? new IntersectionObserver((seen) =>
+	{
+		for (const s of seen)
+		{
+			if (!s.isIntersecting) continue;
+			nearScreen.unobserve(s.target);
+			if (s.target.dataset.authSrc) loadAuthImage(s.target);
+		}
+	}, { rootMargin: '600px 0px' }) : null;
+
 	function hydrateImages(root)
 	{
 		if (!HEADER_AUTH) return;
-		(root || document).querySelectorAll('img[data-auth-src]').forEach((img) =>
+		(root || document).querySelectorAll('img[data-auth-src]:not([data-watched])').forEach((img) =>
 		{
-			const path = img.dataset.authSrc;
-			img.removeAttribute('data-auth-src');
-			if (!blobCache.has(path))
-			{
-				blobCache.set(path, fetch(API + path, { headers: authHeaders() })
-					.then((r) => (r.ok ? r.blob() : Promise.reject()))
-					.then((b) => URL.createObjectURL(b))
-					.catch(() => null));
-			}
-			blobCache.get(path).then((url) => { if (url) img.src = url; else img.remove(); });
+			if (!nearScreen) return loadAuthImage(img);
+			img.dataset.watched = '1';
+			nearScreen.observe(img);
 		});
 	}
 

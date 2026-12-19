@@ -7,7 +7,7 @@
 {
 	'use strict';
 	const { C, S, LINKS, U, get, post, put, del, raw, esc, $, nf, b64, icon, imgTag, fmtDay, parseDay, daysUntil,
-		topbar, renderView, renderNav, openSheet, closeSheet, toast, actions, confirmDialog, dialog, debounce, viewPhoto } = B;
+		topbar, renderView, renderNav, openSheet, closeSheet, toast, actions, confirmDialog, dialog, viewPhoto, prefs, setPref, hue } = B;
 
 	S.data.entities = [];
 	S.data.entityFields = new Map();
@@ -54,24 +54,102 @@
 		registerPages();
 	}
 
-	// Grocy lists items without their values, so each item's values are one more call; a few at a time
-	async function loadItems(e)
+	// Grocy lists items without their values, so each item's values are one more request: a list
+	// of hundreds takes a while. So a list is kept on this device and shown at once, then
+	// refreshed in the background when it's older than FRESH_MS (or on Sync).
+	const FRESH_MS = 2 * 60 * 1000;
+	const cacheKey = (e) => 'basil.entityItems.' + e.id;
+	const loading = new Map();
+	const loadedAt = new Map();
+	S.ui.entityProgress = null;
+
+	// What this device last saw of an entity's items, into memory if it isn't there yet
+	function cachedItems(e)
 	{
-		const rows = await get(`/objects/userobjects?query[]=userentity_id=${e.id}`);
-		const out = new Array(rows.length);
-		let next = 0;
-		const worker = async () =>
+		const id = String(e.id);
+		if (!S.data.entityItems.has(id))
 		{
-			while (next < rows.length)
+			try
 			{
-				const i = next++;
-				const values = await get(`/userfields/${key(e)}/${rows[i].id}`).catch(() => ({}));
-				out[i] = Object.assign({}, rows[i], { values: values || {} });
+				const c = JSON.parse(localStorage.getItem(cacheKey(e)) || 'null');
+				if (c && Array.isArray(c.items)) S.data.entityItems.set(id, c.items);
 			}
-		};
-		await Promise.all(Array.from({ length: Math.min(6, rows.length) }, worker));
-		S.data.entityItems.set(String(e.id), out);
-		return out;
+			catch (err) { /* nothing kept */ }
+		}
+		return S.data.entityItems.get(id);
+	}
+
+	function keep(e, items)
+	{
+		S.data.entityItems.set(String(e.id), items);
+		try { localStorage.setItem(cacheKey(e), JSON.stringify({ at: Date.now(), items })); }
+		catch (err) { /* too big for this browser's storage: it stays in memory only */ }
+	}
+
+	const stale = (e) => Date.now() - (loadedAt.get(String(e.id)) || 0) > FRESH_MS;
+
+	// One load per entity at a time: the page and the route both ask for it
+	function loadItems(e)
+	{
+		const id = String(e.id);
+		if (loading.has(id)) return loading.get(id);
+		const job = (async () =>
+		{
+			const rows = await get(`/objects/userobjects?query[]=userentity_id=${e.id}`);
+			let out;
+			// A server that sends each item's values with the list saves a request per item
+			if (rows.every((r) => r.userfields && typeof r.userfields === 'object'))
+			{
+				out = rows.map(({ userfields, ...r }) => Object.assign(r, { values: userfields }));
+			}
+			else
+			{
+				out = new Array(rows.length);
+				let next = 0, done = 0;
+				const progress = () =>
+				{
+					S.ui.entityProgress = { id, done, total: rows.length };
+					const el = $('#entity-progress');
+					if (el) el.textContent = `Loading ${done} of ${rows.length}…`;
+				};
+				const worker = async () =>
+				{
+					while (next < rows.length)
+					{
+						const i = next++;
+						const values = await get(`/userfields/${key(e)}/${rows[i].id}`).catch(() => ({}));
+						out[i] = Object.assign({}, rows[i], { values: values || {} });
+						done++;
+						if (done % 10 === 0) progress();
+					}
+				};
+				progress();
+				await Promise.all(Array.from({ length: Math.min(8, rows.length) }, worker));
+			}
+			loadedAt.set(id, Date.now());
+			keep(e, out);
+			return out;
+		})().finally(() => { loading.delete(id); S.ui.entityProgress = null; });
+		loading.set(id, job);
+		return job;
+	}
+
+	// After an edit, only that item is fetched again
+	async function refreshItem(e, itemId)
+	{
+		const items = (cachedItems(e) || []).slice();
+		const [row, values] = await Promise.all([get(`/objects/userobjects/${itemId}`), get(`/userfields/${key(e)}/${itemId}`)]);
+		const { userfields, ...r } = row;
+		const it = Object.assign(r, { values: values || {} });
+		const i = items.findIndex((x) => x.id == itemId);
+		if (i < 0) items.push(it);
+		else items[i] = it;
+		keep(e, items);
+	}
+
+	function dropItem(e, itemId)
+	{
+		keep(e, (cachedItems(e) || []).filter((x) => x.id != itemId));
 	}
 
 	const routeEntity = () => (/^entity\/\d+$/.test(S.route) ? entityOf(S.route.split('/')[1]) : null);
@@ -98,7 +176,8 @@
 		switch (f.type)
 		{
 			case 'checkbox': return B.truthy(v) ? f.caption || f.name : '';
-			case 'number-integral':
+			// Whole numbers are often years or counts: 1964, not 1,964
+			case 'number-integral': return String(parseInt(v, 10));
 			case 'number-decimal': return nf.format(parseFloat(v));
 			case 'number-currency': return new Intl.NumberFormat(C.locale, { style: 'currency', currency: C.currency || 'USD' }).format(parseFloat(v));
 			case 'date': return fmtDay(parseDay(v), { year: 'numeric', month: 'short', day: 'numeric' });
@@ -130,24 +209,41 @@
 		return any ? shown(any, item.values[any.name]) : `${e.caption || e.name} #${item.id}`;
 	}
 
+	const VIEWS = [
+		{ id: 'list', label: 'List', icon: 'viewList' },
+		{ id: 'grid', label: 'Grid', icon: 'viewGrid' },
+		{ id: 'tiles', label: 'Tiles', icon: 'image' }
+	];
+	const viewOf = (e) => (prefs.entityViews || {})[e.id] || 'grid';
+
 	function renderEntity(v)
 	{
 		const e = routeEntity();
 		if (!e) return B.views.more(v);
 		const fields = fieldsOf(e);
-		const items = S.data.entityItems.get(String(e.id));
+		const items = cachedItems(e);
+		const view = viewOf(e);
+		// A redraw while typing (Sync finishing) keeps the search box focused where it was
+		const typing = document.activeElement && document.activeElement.id === 'entity-q' ? document.activeElement.selectionStart : null;
 		v.innerHTML = `
 			${topbar(e.caption || e.name, LINKS ? `<a class="icon-btn" href="${U('/userobjects/' + encodeURIComponent(e.name))}" title="${esc(e.caption || e.name)} in Grocy">${icon('external')}</a>` : '')}
 			${e.description ? `<p class="muted" style="margin:-6px 0 12px">${esc(e.description)}</p>` : ''}
-			${items && items.length > 6 ? `<label class="search" style="margin-bottom:10px">${icon('search')}<input id="entity-q" autocomplete="off" placeholder="Search ${esc((e.caption || e.name).toLowerCase())}" value="${esc(S.ui.entityQ || '')}"></label>` : ''}
-			<div class="scroller" style="margin-bottom:12px">
-				<button class="chip" data-act="item-edit" data-entity="${e.id}" data-id="" ${fields.length ? '' : 'disabled'}>${icon('plus')}Add</button>
-				<button class="chip" data-act="entity-edit" data-id="${e.id}">${icon('pencil')}Fields</button>
+			${fields.length ? `<label class="search" style="margin-bottom:10px">${icon('search')}<input id="entity-q" type="search" autocomplete="off" enterkeyhint="search" placeholder="Search ${esc((e.caption || e.name).toLowerCase())}" value="${esc(S.ui.entityQ || '')}"><span class="hint" id="entity-count"></span></label>` : ''}
+			<div class="entity-bar">
+				<div class="scroller">
+					<button class="chip" data-act="item-edit" data-entity="${e.id}" data-id="" ${fields.length ? '' : 'disabled'}>${icon('plus')}Add</button>
+					<button class="chip" data-act="entity-edit" data-id="${e.id}">${icon('pencil')}Fields</button>
+				</div>
+				${fields.length ? `<div class="seg views" role="group" aria-label="View">${VIEWS.map((x) => `<button type="button" class="${x.id === view ? 'on' : ''}" data-act="entity-view" data-entity="${e.id}" data-v="${x.id}" title="${x.label}" aria-label="${x.label}" aria-pressed="${x.id === view}">${icon(x.icon)}</button>`).join('')}</div>` : ''}
 			</div>
-			<div id="entity-list">${items ? '' : '<div class="stack"><div class="skeleton"></div><div class="skeleton"></div></div>'}</div>`;
+			<div id="entity-list">${items ? '' : `<div class="faint" id="entity-progress" style="margin:4px 2px 10px">${S.ui.entityProgress && S.ui.entityProgress.id == e.id ? `Loading ${S.ui.entityProgress.done} of ${S.ui.entityProgress.total}…` : 'Loading…'}</div><div class="stack"><div class="skeleton"></div><div class="skeleton"></div></div>`}</div>`;
+		if (typing != null && $('#entity-q')) { $('#entity-q').focus(); $('#entity-q').setSelectionRange(typing, typing); }
 		if (items) drawItems();
-		else loadItems(e).then(() => { if (sameEntity(e)) drawItems(); }).catch((err) => toast(err.message, { error: true }));
+		if (!items || stale(e)) loadItems(e).then(() => { if (sameEntity(e)) drawItems(); }).catch((err) => toast(err.message, { error: true }));
 	}
+
+	// Everything search looks through, worked out once per drawing rather than per keystroke
+	let searchIndex = [];
 
 	function drawItems()
 	{
@@ -155,32 +251,77 @@
 		const host = $('#entity-list');
 		if (!e || !host) return;
 		const fields = fieldsOf(e);
-		const words = String(S.ui.entityQ || '').toLowerCase().split(/\s+/).filter(Boolean);
-		const items = (S.data.entityItems.get(String(e.id)) || []).filter((it) => !words.length || words.every((w) => fields.map((f) => shown(f, it.values[f.name])).join(' ').toLowerCase().includes(w)))
-			.sort((a, b) => titleOf(e, a).localeCompare(titleOf(e, b), undefined, { sensitivity: 'base', numeric: true }));
 		if (!fields.length)
 		{
 			host.innerHTML = `<div class="empty">${icon('note')}<b>No fields yet</b><div>Give ${esc(e.caption || e.name)} the fields each item has, like a name and a date, under Fields.</div></div>`;
 			return;
 		}
-		host.innerHTML = items.length ? `<div class="grid">${items.map((it) =>
+		const view = viewOf(e);
+		const items = (cachedItems(e) || []).map((it) => ({ it, title: titleOf(e, it) }))
+			.sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base', numeric: true }));
+		searchIndex = items.map(({ it, title }) => [title].concat(fields.map((f) => shown(f, it.values[f.name]))).join(' \u0001 ').toLowerCase());
+		if (!items.length)
 		{
-			const title = titleOf(e, it);
+			host.innerHTML = `<div class="empty">${icon('note')}<b>Nothing in ${esc(e.caption || e.name)} yet</b><div>Add the first one with Add.</div></div>`;
+			filterItems();
+			return;
+		}
+		const px = view === 'tiles' ? 360 : view === 'list' ? 96 : 132;
+		const cards = items.map(({ it, title }, i) =>
+		{
 			const pic = fields.find((f) => f.type === 'image' && it.values[f.name]);
-			const meta = fields.filter((f) => !['image', 'checkbox', 'text-multi-line'].includes(f.type)).map((f) => shown(f, it.values[f.name])).filter((x) => x && x !== title).slice(0, 3);
-			const ticks = fields.filter((f) => f.type === 'checkbox' && B.truthy(it.values[f.name]));
-			return `
-				<button class="card shop-item entity-card" data-act="item-edit" data-entity="${e.id}" data-id="${it.id}">
-					${pic ? `<div class="thumb sm">${imgTag(picturePath(it.values[pic.name], 132))}</div>` : ''}
-					<div class="body">
-						<div class="title">${esc(title)}</div>
-						${meta.length ? `<div class="meta">${esc(meta.join(' • '))}</div>` : ''}
-						${ticks.map((f) => `<span class="tag green">${icon('check', 'tiny')}${esc(f.caption || f.name)}</span>`).join(' ')}
-					</div>
+			const meta = fields.filter((f) => !['image', 'checkbox', 'text-multi-line'].includes(f.type)).map((f) => shown(f, it.values[f.name])).filter((x) => x && x !== title).slice(0, view === 'tiles' ? 1 : 3);
+			const ticks = view === 'tiles' ? [] : fields.filter((f) => f.type === 'checkbox' && B.truthy(it.values[f.name]));
+			const picture = pic ? imgTag(picturePath(it.values[pic.name], px)) : '';
+			const attrs = `data-act="item-edit" data-entity="${e.id}" data-id="${it.id}" data-i="${i}"`;
+			if (view === 'tiles')
+			{
+				return `<button class="entity-tile" ${attrs}>
+					<span class="cover" style="--h:${hue(title)}">${picture || `<b>${esc(title.slice(0, 1).toUpperCase())}</b>`}</span>
+					<span class="title">${esc(title)}</span>
+					${meta.length ? `<span class="meta">${esc(meta[0])}</span>` : ''}
 				</button>`;
-		}).join('')}</div>`
-			: words.length ? `<div class="empty">${icon('search')}<div>Nothing matches.</div></div>`
-			: `<div class="empty">${icon('note')}<b>Nothing in ${esc(e.caption || e.name)} yet</b><div>Add the first one with Add.</div></div>`;
+			}
+			if (view === 'list')
+			{
+				return `<button class="entity-row" ${attrs}>
+					${pic ? `<span class="thumb xs">${picture}</span>` : ''}
+					<span class="title">${esc(title)}</span>
+					<span class="meta">${esc(meta.join(' • '))}${ticks.map((f) => ` <span class="tag green">${icon('check', 'tiny')}${esc(f.caption || f.name)}</span>`).join('')}</span>
+				</button>`;
+			}
+			return `<button class="card shop-item entity-card" ${attrs}>
+				${pic ? `<div class="thumb sm">${picture}</div>` : ''}
+				<div class="body">
+					<div class="title">${esc(title)}</div>
+					${meta.length ? `<div class="meta">${esc(meta.join(' • '))}</div>` : ''}
+					${ticks.map((f) => `<span class="tag green">${icon('check', 'tiny')}${esc(f.caption || f.name)}</span>`).join(' ')}
+				</div>
+			</button>`;
+		}).join('');
+		host.innerHTML = `<div class="${view === 'tiles' ? 'entity-tiles' : view === 'list' ? 'entity-rows card' : 'grid'}">${cards}</div>
+			<div class="empty" id="entity-none" hidden>${icon('search')}<div>Nothing matches.</div></div>`;
+		filterItems();
+	}
+
+	// Search hides what doesn't match: no request and no redrawing, so it keeps up with typing
+	function filterItems()
+	{
+		const host = $('#entity-list');
+		if (!host) return;
+		const words = String(S.ui.entityQ || '').toLowerCase().split(/\s+/).filter(Boolean);
+		let n = 0;
+		host.querySelectorAll('[data-i]').forEach((el) =>
+		{
+			const text = searchIndex[el.dataset.i] || '';
+			const hit = !words.length || words.every((w) => text.includes(w));
+			el.hidden = !hit;
+			if (hit) n++;
+		});
+		const none = $('#entity-none');
+		if (none) none.hidden = n > 0 || !searchIndex.length;
+		const count = $('#entity-count');
+		if (count) count.textContent = words.length ? `${n} of ${searchIndex.length}` : searchIndex.length ? String(searchIndex.length) : '';
 	}
 
 	// ---------------------------------------------------------------- one item
@@ -369,7 +510,7 @@
 			return toast(err.message, { error: true });
 		}
 		closeSheet();
-		await loadItems(e).catch(() => {});
+		await refreshItem(e, id).catch(() => loadItems(e)).catch(() => {});
 		if (sameEntity(e)) drawItems();
 	}
 
@@ -385,7 +526,7 @@
 		}
 		catch (err) { return toast(err.message, { error: true }); }
 		closeSheet();
-		await loadItems(e).catch(() => {});
+		dropItem(e, id);
 		if (sameEntity(e)) drawItems();
 	}
 
@@ -506,7 +647,7 @@
 	{
 		const e = entityOf(id);
 		if (!e) return;
-		const items = S.data.entityItems.get(String(id)) || await loadItems(e).catch(() => []);
+		const items = await loadItems(e).catch(() => cachedItems(e) || []);
 		if (!await confirmDialog({ title: `Delete ${e.caption || e.name}?`, danger: true, ok: 'Delete', icon: 'trash', body: `${items.length ? `Its ${items.length} item${items.length === 1 ? '' : 's'} and fields go` : 'Its fields go'} from Grocy too. This can’t be undone.` })) return;
 		try
 		{
@@ -611,22 +752,24 @@
 		? loadEntities().then(() => { const e = routeEntity(); return e ? loadItems(e) : null; })
 		: Promise.resolve()));
 
-	B.on('route', (r, prev) =>
-	{
-		if (r !== prev) S.ui.entityQ = '';
-		const e = routeEntity();
-		if (e && S.loaded) loadItems(e).then(() => { if (sameEntity(e)) drawItems(); }).catch((err) => toast(err.message, { error: true }));
-	});
+	// renderEntity loads a page's items when they're missing or stale
+	B.on('route', (r, prev) => { if (r !== prev) S.ui.entityQ = ''; });
 
-	document.addEventListener('input', debounce((ev) =>
+	document.addEventListener('input', (ev) =>
 	{
 		if (ev.target.id !== 'entity-q') return;
 		S.ui.entityQ = ev.target.value;
-		drawItems();
-	}, 120));
+		filterItems();
+	});
 
 	Object.assign(actions, {
 		'item-edit': (el) => openItem(el.dataset.entity, el.dataset.id),
+		'entity-view': (el) =>
+		{
+			setPref('entityViews', Object.assign({}, prefs.entityViews, { [el.dataset.entity]: el.dataset.v }));
+			document.querySelectorAll('.seg.views button').forEach((b) => { b.classList.toggle('on', b === el); b.setAttribute('aria-pressed', b === el); });
+			drawItems();
+		},
 		'item-save': (el) => saveItem(el.dataset.entity, el.dataset.id),
 		'item-delete': (el) => deleteItem(el.dataset.entity, el.dataset.id),
 		'item-file-open': (el) => openFile(el.dataset.v),
